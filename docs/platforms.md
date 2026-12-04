@@ -5,14 +5,16 @@ correctly, and what a Windows port would actually cost. Everything here is
 derived from the source rather than from intent: the file and line references
 are the evidence.
 
-The claim the design rests on: **`src/term.c` is 155 lines and every other
-line — 2 268 of Goose — is platform-free.** No `#ifdef` appears anywhere in
+The claim the design rests on: **the package contains no C at all.** The
+platform layer is one `extern "tui_posix"` block in `tui.goose` bound to the
+system library by name, and every other line — ~2 400 of Goose — is
+platform-free. No `#ifdef` appears anywhere in
 the Goose, and no Goose file touches a file descriptor, an environment
 variable or the OS clock except through `clock_ns()`.
 
-Last verified: 2026-10-28, macOS 26.7.1 arm64, clang 21.0.0, goose runtime
-`4d3da949e563` — `sh tests/run.sh` complete: 4 suites (260 assertions), 7
-examples headless, 17 pty checks.
+Last verified: 2026-12-04, macOS 26.7.1 arm64, clang 21.0.0, goose v2026.4
+(runtime `dce889723a23`) — `sh tests/run.sh` complete: 4 suites (260
+assertions), 7 examples headless, 17 pty checks.
 
 ---
 
@@ -20,12 +22,12 @@ examples headless, 17 pty checks.
 
 | host | status | rests on |
 |---|---|---|
-| macOS (arm64) | **supported**, tested end to end | `termios` · `poll` · `ioctl(TIOCGWINSZ)` · `write` · `signal` |
-| Linux (glibc, musl), WSL2 | **supported**, same source as macOS | the same six calls; no Linux-only syscall anywhere |
-| FreeBSD / OpenBSD / NetBSD, illumos | expected to compile, **untested** | `cfmakeraw` is BSD-derived; `struct winsize` and `TIOCGWINSZ` are the portable names |
+| macOS (arm64) | **supported**, tested end to end | `termios` · `poll` · `read` · `write` · `popen(stty)` — all bound by name from libSystem |
+| Linux (glibc, musl), WSL2 | **supported**, same source as macOS | the same extern block against `libc.so.6`; no Linux-only syscall anywhere |
+| FreeBSD / OpenBSD / NetBSD, illumos | expected to compile, **untested** | `cfmakeraw` is BSD-derived; the same symbols exist in libc |
 | MSYS2 / Cygwin (`mintty`) | expected to run **unchanged**, untested | mintty is a real pty, so the POSIX layer applies; the binary links `msys-2.0.dll` |
-| native Windows (conhost, Windows Terminal) | **not supported** | needs a second implementation of the six functions — §5 |
-| stdin/stdout not a terminal (CI, pipes, `--dump`) | **supported** | `open` refuses (`term.c:79`); apps render with `tui::screen_text` |
+| native Windows (conhost, Windows Terminal) | **not supported** | needs a second extern block — §5 |
+| stdin/stdout not a terminal (CI, pipes, `--dump`) | **supported** | `open` refuses (`isatty`); apps render with `tui::screen_text` |
 
 There is no CI in this tree: `tests/run.sh` is the whole check, and it is a
 POSIX shell script. §6 says which parts of it can run where.
@@ -34,19 +36,23 @@ POSIX shell script. §6 says which parts of it can run where.
 
 ## 2. The seam
 
-Six `extern fn`s in `tui.goose:34-39`, six C functions in `src/term.c`:
+One `extern "tui_posix" { … }` block in `tui.goose`, bound by name through
+`tui.build` (`dylibs_macos = ["tui_posix=libSystem.B.dylib"]`,
+`dylibs_linux = ["tui_posix=libc.so.6"]`):
 
-| Goose | C | why not Goose |
+| extern fn | used for | why it cannot be Goose |
 |---|---|---|
-| `tui_open` / `tui_close` | `isatty`, `tcgetattr`, `tcsetattr`, `cfmakeraw`, `signal`, `atexit` | no syscall, no `ioctl`, no signal handling in the language |
-| `tui_size` | `ioctl(TIOCGWINSZ)` | same |
-| `tui_read` | `poll` + non-blocking `read(0)` | no fd concept |
-| `tui_write` | one `write(2)` per frame | must bypass stdio so an escape frame never interleaves with `print` |
-| `tui_mouse` | `ESC[?1000h?1002h?1006h` bytes | plain bytes, but it keeps open/close symmetry in one place |
+| `isatty` | refuse non-terminals in `open` | no fd concept in the language |
+| `tcgetattr`, `cfmakeraw`, `tcsetattr` | raw mode in `open`/`close` | `termios` is opaque storage + syscalls |
+| `poll`, `read` | one non-blocking read per frame | fd 0, timeouts |
+| `write` | one `write(2)` per frame | must bypass stdio so an escape frame never interleaves with `print` |
+| `popen`, `pclose`, `fgets` | window size via `/bin/stty size` | `ioctl` is variadic and cannot be called through a fixed-arity extern pointer (fails on Darwin arm64 — DESIGN §6) |
 
-Nothing else crosses: no callback, no handle, no allocator, no state Goose
-does not own (DESIGN §6). That is why portability here is one file and not an
-architectural exercise.
+What deliberately does **not** cross: `signal`, `atexit`, `SIGWINCH` — Goose
+function values cannot be stored, so no C callback can be registered. Restore
+happens on every normal path through `close()`; a killed process leaves a raw
+terminal behind, as in Loon. Nothing else crosses: no callback, no handle, no
+allocator, no state Goose does not own (DESIGN §6).
 
 ---
 
@@ -56,17 +62,17 @@ goose-tui does not read terminfo and never asks the terminal what it can do
 (DESIGN §7). It emits this subset, and a terminal that speaks it gets a
 correct picture:
 
-| sequence | used for | emitted at |
+| sequence | used for | emitted by |
 |---|---|---|
-| `ESC[?1049h` / `ESC[?1049l` | alternate screen in / out | `term.c:63`, `term.c:104` |
-| `ESC[?7l` / `ESC[?7h` | autowrap **off** while open, on at exit | `term.c:63`, `term.c:106` |
-| `ESC[2J` `ESC[H` | first clear and home | `term.c:107` |
-| `ESC[?25h` / `ESC[?25l` | hardware cursor show / hide | `cell.goose:381-387` |
-| `ESC[<row>;<col>H` | absolute cursor move, 1-based | `cell.goose:303-305` |
-| SGR `0`, `1`, `2`, `3`, `4`, `5`, `7`, `9` | one sequence per style change, always starting at `0`: reset, bold, dim, italic, underline, blink, reverse, strike | `cell.goose:270-281` |
-| SGR `38;5;n` / `48;5;n` | 256-colour foreground / background | `cell.goose:291-300` |
+| `ESC[?1049h` / `ESC[?1049l` | alternate screen in / out | `tui::open` / `tui::detail_restore` |
+| `ESC[?7l` / `ESC[?7h` | autowrap **off** while open, on at exit | same |
+| `ESC[2J` `ESC[H` | first clear and home | `tui::open` |
+| `ESC[?25h` / `ESC[?25l` | hardware cursor show / hide | `cell.goose` presenter |
+| `ESC[<row>;<col>H` | absolute cursor move, 1-based | `cell.goose` presenter |
+| SGR `0`, `1`, `2`, `3`, `4`, `5`, `7`, `9` | one sequence per style change, always starting at `0`: reset, bold, dim, italic, underline, blink, reverse, strike | `emit_sgr` |
+| SGR `38;5;n` / `48;5;n` | 256-colour foreground / background | `append_color` |
 | SGR `38;2;r;g;b` / `48;2;r;g;b` | 24-bit | same |
-| `ESC[?1000h?1002h?1006h` | SGR mouse reporting, opt-in via `set_mouse` | `term.c:114-116` |
+| `ESC[?1000h?1002h?1006h` | SGR mouse reporting, opt-in via `set_mouse` | `tui::set_mouse` |
 
 Assumptions worth stating, because a "mostly ANSI" terminal can break them:
 
@@ -84,7 +90,6 @@ Assumptions worth stating, because a "mostly ANSI" terminal can break them:
 - **Width is computed in Goose, not by libc.** `utf8.goose` owns the table
   (DESIGN §6), so the answer does not depend on the process locale — but the
   terminal's font may still disagree about emoji and variation selectors.
-  `setlocale(LC_ALL, "")` at `term.c:108` affects nothing in the framework.
 - **Input is a byte stream.** The decoder (`keys.goose`) understands
   CSI/SS3 keys, `CSI u`, SGR mouse and `CSI 200~` … `CSI 201~` paste. The
   framework never *enables* bracketed paste — no `?2004h` is written anywhere
@@ -97,19 +102,22 @@ Assumptions worth stating, because a "mostly ANSI" terminal can break them:
 
 ### macOS and Linux
 
-One file, no conditional compilation. The two behave identically because the
-only calls used are POSIX, and the only runtime differences are ones the
-framework does not depend on:
+One extern block, no conditional compilation. The two behave identically
+because the only calls used are POSIX, and the only runtime differences are
+ones the framework does not depend on:
 
-- one `write(2)` per frame, retried on `EINTR` (`term.c:43-53`);
-- `poll` with `idle_ms` (default 50, `tui.goose:52`, `tui.goose:91`) is both
-  the input wait and the animation tick — **there is no `SIGWINCH` handler**:
-  a resize is noticed by the size check at the top of the next frame
-  (`tui.goose:162-171`), so resize latency is bounded by the frame period;
-- restore runs from `atexit` and from `SIGTERM`/`SIGHUP`/`SIGINT`/`SIGQUIT`/
-  `SIGSEGV`/`SIGABRT` (`term.c:83-89`), using only `write` and `tcsetattr`,
-  which are async-signal-safe — this is why an interrupted program does not
-  leave a raw terminal behind.
+- one `write(2)` per frame, written in a loop until the slice is gone;
+- `poll` with `idle_ms` (default 50, `term()`) is both the input wait and the
+  animation tick;
+- **there is no `SIGWINCH` handler and no `ioctl`**: the window size comes
+  from a `/bin/stty size` fork, polled by the run loop at most every 250 ms
+  (`SIZE_POLL_MS`), so resize latency is bounded by that interval — `stty`
+  reads the kernel tty size, so it works under tmux and screen too;
+- restore runs only from normal code paths: `close()` and the end of `run`.
+  **A process killed by a signal leaves the terminal in raw mode.** This is
+  the price of the zero-C boundary (no C callbacks → no signal handlers); it
+  is the same trade-off Loon makes. Interactive programs that quit on `q` or
+  Ctrl-C (which the decoder sees as a key in raw mode) are unaffected.
 
 A consequence of the 50 ms tick: 20 wakeups per second while nothing happens,
 and an idle frame still writes **0 bytes** (asserted in `tests/diff.goose`).
@@ -123,11 +131,11 @@ would fail first, in order:
 1. `cfmakeraw` — BSD in origin, present on macOS, glibc, musl and the BSDs;
    Solaris/illumos historically expose equivalent flags but not always the
    helper.
-2. `struct winsize` and `TIOCGWINSZ` — on some System V derivatives they live
-   in `<termios.h>` rather than `<sys/ioctl.h>`, so an include may be needed.
+2. `/bin/stty` — universal on BSDs; a System V derivative without it would
+   lose resize detection (the size read at `open` still stands).
 3. `poll` — universal on POSIX; no `epoll`/`kqueue` path exists to diverge.
 
-A failure here fails at compile time, in one file. That is the property the
+A failure here fails at startup, in one extern block. That is the property the
 design is buying.
 
 ### WSL, SSH, tmux, screen
@@ -136,8 +144,8 @@ design is buying.
 - **SSH** works as long as the remote `TERM` is xterm-ish in practice. The
   framework never reads `TERM`, so it will also emit escapes into a terminal
   that cannot parse them — see §8.
-- **tmux / screen** present a pty, so `isatty`, raw mode and
-  `TIOCGWINSZ` all work, and the alternate screen is supported. 24-bit SGR may
+- **tmux / screen** present a pty, so `isatty`, raw mode and the stty size
+  read all work, and the alternate screen is supported. 24-bit SGR may
   be flattened unless tmux is configured to pass it through
   (`terminal-overrides` / `terminal-features`); the framework neither detects
   this nor compensates.
@@ -171,16 +179,16 @@ backend, not a bug.
   `tests/run.sh` (POSIX shell). A Windows test harness is ConPTY
   (`CreatePseudoConsole`, Windows 10 1809+) or nothing.
 
-### 5.3 The six functions, mapped
+### 5.3 The extern block, mapped
 
-| `term.c` now | Win32 replacement | the part that is not mechanical |
+| POSIX extern now | Win32 replacement | the part that is not mechanical |
 |---|---|---|
 | `tcgetattr`/`tcsetattr` + `cfmakeraw` | `GetConsoleMode`/`SetConsoleMode`: `ENABLE_VIRTUAL_TERMINAL_PROCESSING`, `DISABLE_NEWLINE_AUTO_RETURN`, `ENABLE_VIRTUAL_TERMINAL_INPUT` | VT output is Windows 10 1511+; **VT input is 1809+** |
 | `poll(fd 0, ms)` | `WaitForSingleObject(hStdin, ms)` | works for a console handle; stdin as a **pipe** needs `PeekNamedPipe`, so "one read per frame" must be re-expressed per handle kind |
-| `read(fd 0)` raw bytes | `ReadFile` in VT input mode yields the same escape stream | outside VT mode: `ReadConsoleInputW` + `INPUT_RECORD`, translated into the byte stream `keys.goose` already parses — **the largest piece of the port** |
-| `ioctl(TIOCGWINSZ)` | `GetConsoleScreenBufferInfo` → `srWindow` | the *window*, not the buffer; the alternate buffer has its own size, and conhost reflows on resize |
+| `read(fd 0)` raw bytes | `ReadFile` in VT input mode yields the same escape stream | outside VT mode: `ReadConsoleInputW` + `INPUT_RECORD`, translated into the byte stream `keys.goose` already parses — **the largest piece of the port** (this is what Loon does: it translates `INPUT_RECORD` into ANSI bytes and keeps one decoder) |
+| `popen(stty size)` | `GetConsoleScreenBufferInfo` → `srWindow` | the *window*, not the buffer; the alternate buffer has its own size, and conhost reflows on resize |
 | `write(2)` UTF-8 bytes | `WriteFile` + `SetConsoleOutputCP(CP_UTF8)`, or `WriteConsoleW` + UTF-16 | code page: UTF-8 through `WriteFile` is cheapest but shares the code page with the app's own `print`; `WriteConsoleW` is correct but needs a UTF-8→UTF-16 conversion of every frame's diff — a buffer and a copy the POSIX path does not have |
-| `signal(SIGTERM, SIGHUP, SIGQUIT, SIGSEGV, SIGABRT)` + `atexit` | `SetConsoleCtrlHandler` (Ctrl-C, Ctrl-Break, close, logoff, shutdown) + `SetUnhandledExceptionFilter` for faults | no `SIGSEGV` equivalent; `CTRL_CLOSE_EVENT` gives the handler a few seconds (5 by default) before the process is killed, so a restore that blocks leaves a raw console behind |
+| signal restore | `SetConsoleCtrlHandler` (Ctrl-C, Ctrl-Break, close, logoff, shutdown) + `SetUnhandledExceptionFilter` for faults | no POSIX signal equivalent; `CTRL_CLOSE_EVENT` gives the handler a few seconds (5 by default) before the process is killed, so a restore that blocks leaves a raw console behind |
 
 ### 5.4 Where the work actually is
 
@@ -208,26 +216,26 @@ In descending order of cost:
 
 ### 5.5 Build plumbing
 
-Every `c_*` key in a Goose sidecar takes a `_windows`, `_linux` or `_macos`
-suffix (Goose's `docs/packages.md`). A port is therefore a sibling file and one
-extra line — not an `#ifdef`, and not a second build description:
+Every `dylibs_*` key in a Goose sidecar takes a `_windows`, `_linux` or
+`_macos` suffix, and an extern block name is mapped per platform (Goose's
+`docs/packages.md`). A port is therefore a second extern block and one more
+mapping — not an `#ifdef`, and not a second build description:
 
 ```goose
-c_sources = ["src/term.c"];
-c_sources_windows = ["src/term_win32.c"];
+dylibs_windows = ["tui_win32=kernel32.dll"];
 ```
 
-DESIGN §8 calls the port "a second implementation of the same six functions";
-this keeps that honest: two files, one build description, one boundary. What it
-costs is a second backend to keep in step — every change to the contract (the
-`open`/`close` symmetry, the restore path) now has two readers.
+DESIGN §8 calls the port "a second extern block"; this keeps that honest: two
+blocks, one build description, one boundary. What it costs is a second
+backend to keep in step — every change to the contract (the `open`/`close`
+symmetry, the restore path) now has two readers.
 
 ### 5.6 Cost
 
 | item | size |
 |---|---|
 | headless tests on Windows | 0 lines |
-| `term_win32.c` (VT path, INPUT_RECORD fallback) | **250–450 lines of C** — the largest source file after `widgets.goose` |
+| `tui_win32.goose` + `term_win32.c` shim (VT path, INPUT_RECORD fallback) | **250–450 lines of C** — the largest native part after the runtime |
 | UTF-8 → UTF-16 output path | tens of lines, one buffer |
 | ConPTY test harness replacing `pty_test.py` | ~100 lines, Windows 10 1809+ only |
 | docs and version floor | — |
@@ -242,8 +250,8 @@ and leaves the `INPUT_RECORD` translation as the only implementation.
   and a meaningful `TIOCGWINSZ`; where a `termios.h` shim exists it can accept
   the calls and do nothing, which is the worst outcome: it compiles, raw mode
   never engages, keys echo and the screen doubles.
-- **MSYS2 / Cygwin is the opposite.** mintty is a pty, so the existing
-  `term.c` may work with no change — but the result depends on
+- **MSYS2 / Cygwin is the opposite.** mintty is a pty, so the existing extern
+  block may work with no change — but the result depends on
   `msys-2.0.dll`, is not a native executable, and interops poorly with
   programs launched from it.
 
@@ -270,27 +278,33 @@ Any backend, present or future, is only correct if these hold:
 
 1. **An idle frame writes 0 bytes.** (`tests/diff.goose`)
 2. **One write per frame**, so escapes never interleave with `print`.
-3. **Restore on every exit path** — normal close, signal, and (on Windows)
-   console control / unhandled exception. Idempotent, as `restore()` is.
+3. **Restore on every exit path the process still controls** — normal close
+   and the end of the run loop. (The POSIX backend cannot restore from a
+   signal: no C callbacks. Idempotent, as `detail_restore` is.)
 4. **Refuse when stdout is not a terminal**; the caller falls back to
    `screen_text`.
 5. **Width stays in Goose.** A backend that starts calling `wcwidth` makes
    rendering depend on locale, which is the bug DESIGN §6 exists to avoid.
-6. **The boundary stays six functions.** No allocator, no handle, no callback
-   crosses it.
+6. **The boundary stays one extern block of real libc functions.** No
+   allocator, no handle, no callback crosses it.
 
 ---
 
 ## 8. Known limits
 
-- **Bracketed paste is decoded but never enabled.** `keys.goose:200-221`
-  handles `CSI 200~` … `CSI 201~`, and `term.c` writes no `?2004h`, so
+- **Bracketed paste is decoded but never enabled.** `keys.goose` handles
+  `CSI 200~` … `CSI 201~`, and nothing writes `?2004h`, so
   terminals that only emit those markers when asked will deliver a paste as
   keystrokes. Enabling it is one sequence in `open` and its counterpart in
   `restore`.
 - **No capability probing of any kind.** `TERM`, `COLORTERM` and `NO_COLOR`
   are never read; 24-bit SGR is always emitted; degradation is the emulator's
   job or the application's choice of theme.
+- **A killed process leaves the terminal raw.** No signal handlers can be
+  registered from Goose; restore happens only on normal paths (§4, §7).
+- **Resize is polled, not pushed.** The stty fork runs at most every 250 ms;
+  a resize is noticed within that interval, not within one frame, and the
+  poll costs a fork even when idle.
 - **No focus events** (`?1004`), no clipboard (`OSC 52`), no images
   (sixel / kitty) — DESIGN §9.
 - **Terminfo is deliberately absent**, so a tty that is not ANSI (serial

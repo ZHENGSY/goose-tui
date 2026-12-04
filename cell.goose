@@ -13,13 +13,13 @@ import std;
 
 // --- attributes -------------------------------------------------------------
 
-let ATTR_BOLD: u16 = 1;
-let ATTR_DIM: u16 = 2;
-let ATTR_ITALIC: u16 = 4;
+let ATTR_BOLD:      u16 = 1;
+let ATTR_DIM:       u16 = 2;
+let ATTR_ITALIC:    u16 = 4;
 let ATTR_UNDERLINE: u16 = 8;
-let ATTR_BLINK: u16 = 16;
-let ATTR_REVERSE: u16 = 32;
-let ATTR_STRIKE: u16 = 64;
+let ATTR_BLINK:     u16 = 16;
+let ATTR_REVERSE:   u16 = 32;
+let ATTR_STRIKE:    u16 = 64;
 
 // --- colours ----------------------------------------------------------------
 //
@@ -32,7 +32,7 @@ let ATTR_STRIKE: u16 = 64;
 // still draws the glyph, and `rgb` of one of the 16 base colours is written
 // the same way on every terminal.
 
-let COLOR_DEFAULT: u32 = 0xFFFFFFFF;
+let COLOR_DEFAULT:   u32 = 0xFFFFFFFF;
 let COLOR_TRUECOLOR: u32 = 0x01000000;
 
 // Widened before shifting: a shift computes at its left operand's width, so a
@@ -86,8 +86,8 @@ fn style_eq(a: Style, b: Style) -> bool {
 // flags: 0 an ordinary cell, 1 the first column of a width-2 glyph,
 // 2 the second column of one. The pair moves and compares as a unit.
 let CELL_NORMAL: u8 = 0;
-let CELL_WIDE: u8 = 1;
-let CELL_TAIL: u8 = 2;
+let CELL_WIDE:   u8 = 1;
+let CELL_TAIL:   u8 = 2;
 
 struct Cell { ch: u32, fg: u32, bg: u32, attr: u16, flags: u8 }
 
@@ -234,7 +234,7 @@ fn draw_text_center(c: Canvas&, r: Rect, y: i32, s: const u8[:], st: Style) -> i
 // glyphs before `skip` are not drawn: this is how one string is drawn across a
 // style boundary, such as the edge of a gauge's fill.
 fn draw_text_skip(c: Canvas&, r: Rect, x: i32, y: i32, s: const u8[:], skip: i32, st: Style) {
-    var i: i64 = 0;
+    var i:   i64 = 0;
     var col: i32 = 0;
     while i < s.len && col < skip {
         let cp, next = utf8_decode(s, i);
@@ -327,10 +327,10 @@ fn present(out: u8[>..]&, c: Canvas&, front: Cell[>..]&, want: Cursor, shown: Cu
     let h = c.h;
     if front.len != c.cells.len { front.resize(c.cells.len as i64, cell_invalid()); }
 
-    var last_x: i32 = -1;
-    var last_y: i32 = -1;
-    var last_fg: u32 = 0;
-    var last_bg: u32 = 0;
+    var last_x:    i32 = -1;
+    var last_y:    i32 = -1;
+    var last_fg:   u32 = 0;
+    var last_bg:   u32 = 0;
     var last_attr: u16 = 0;
     var have_style = false;
     var wrote: i32 = 0;
@@ -394,10 +394,10 @@ fn present(out: u8[>..]&, c: Canvas&, front: Cell[>..]&, want: Cursor, shown: Cu
 // trimmed. No escapes, so a test can compare it to a golden file.
 fn screen_text(c: Canvas&) -> u8[>..] {
     var out: u8[>..] = [];
-    var y: i32 = 0;
+    var y:   i32     = 0;
     while y < c.h {
         var line: u8[>..] = [];
-        var x: i32 = 0;
+        var x:    i32     = 0;
         while x < c.w {
             let cell = c.cells[y * c.w + x];
             if cell.flags == CELL_TAIL { x += 1; continue; }
@@ -418,7 +418,7 @@ fn screen_text(c: Canvas&) -> u8[>..] {
 // the row's first cell. Compact enough to keep goldens readable.
 fn screen_debug(c: Canvas&) -> u8[>..] {
     var out: u8[>..] = [];
-    var y: i32 = 0;
+    var y:   i32     = 0;
     while y < c.h {
         var x: i32 = 0;
         var last = Cell { ch: 0, fg: 0, bg: 0, attr: 0, flags: 0 };

@@ -19,8 +19,8 @@ namespace tui;
 import std;
 
 let MOD_SHIFT: u8 = 1;
-let MOD_ALT: u8 = 2;
-let MOD_CTRL: u8 = 4;
+let MOD_ALT:   u8 = 2;
+let MOD_CTRL:  u8 = 4;
 
 enum Key {
     Char { cp: u32 },
@@ -42,11 +42,11 @@ enum Key {
     Unknown,
 }
 
-let MOUSE_PRESS: u8 = 0;
-let MOUSE_RELEASE: u8 = 1;
-let MOUSE_DRAG: u8 = 2;
-let MOUSE_MOVE: u8 = 3;
-let MOUSE_SCROLL_UP: u8 = 4;
+let MOUSE_PRESS:       u8 = 0;
+let MOUSE_RELEASE:     u8 = 1;
+let MOUSE_DRAG:        u8 = 2;
+let MOUSE_MOVE:        u8 = 3;
+let MOUSE_SCROLL_UP:   u8 = 4;
 let MOUSE_SCROLL_DOWN: u8 = 5;
 
 enum Event {
@@ -62,33 +62,33 @@ enum Event {
 // --- decoder ----------------------------------------------------------------
 
 let ST_GROUND: u8 = 0;
-let ST_ESC: u8 = 1;
-let ST_CSI: u8 = 2;
-let ST_SS3: u8 = 3;
-let ST_UTF8: u8 = 4;
-let ST_PASTE: u8 = 5;
+let ST_ESC:    u8 = 1;
+let ST_CSI:    u8 = 2;
+let ST_SS3:    u8 = 3;
+let ST_UTF8:   u8 = 4;
+let ST_PASTE:  u8 = 5;
 
 let ESC_TIMEOUT_MS: i64 = 25;
 
 struct Decoder {
-    state: u8,
+    state:  u8,
     esc_at: i64,
     params: u8[..24],
-    np: i32,
-    cp: u32,
-    need: u8,
-    seen: u8,
-    mods: u8,
-    paste: u8[..256],
+    np:     i32,
+    cp:     u32,
+    need:   u8,
+    seen:   u8,
+    mods:   u8,
+    paste:  u8[..256],
     npaste: i32,
 }
 
 fn decoder() -> Decoder {
     return Decoder {
-        state: ST_GROUND, esc_at: 0,
+        state:  ST_GROUND, esc_at: 0,
         params: [0; 24], np: 0,
-        cp: 0, need: 0, seen: 0, mods: 0,
-        paste: [0; 256], npaste: 0,
+        cp:     0, need: 0, seen: 0, mods: 0,
+        paste:  [0; 256], npaste: 0,
     };
 }
 
@@ -204,7 +204,7 @@ fn decode_byte(d: Decoder&, b: u8, now_ms: i64) -> Event, bool {
         if paste_done(d) {
             let n = d.npaste - 6;
             var text: u8[..256] = [0; 256];
-            var i: i32 = 0;
+            var i:    i32       = 0;
             while i < n { text[i] = d.paste[i]; i += 1; }
             d.npaste = 0;
             d.state = ST_GROUND;
@@ -214,7 +214,7 @@ fn decode_byte(d: Decoder&, b: u8, now_ms: i64) -> Event, bool {
         if d.npaste >= 256 {
             // a paste longer than the buffer arrives in chunks
             var text: u8[..256] = [0; 256];
-            var i: i32 = 0;
+            var i:    i32       = 0;
             while i < 256 { text[i] = d.paste[i]; i += 1; }
             d.npaste = 0;
             return Event.Paste { text: text, len: 256 }, true;
@@ -254,7 +254,7 @@ fn paste_done(d: Decoder&) -> bool {
 // The parameter bytes of this CSI, as a string: "1;5", "<0;12;5", "".
 fn params_str(d: Decoder&) -> u8[..24] {
     var s: u8[..24] = [0; 24];
-    var i: i32 = 0;
+    var i: i32      = 0;
     while i < d.np && i < 24 { s[i] = d.params[i]; i += 1; }
     return s;
 }
@@ -262,8 +262,8 @@ fn params_str(d: Decoder&) -> u8[..24] {
 // Parameter k (0-based) of a CSI, or -1.
 fn param_at(d: Decoder&, k: i32) -> i32 {
     var idx: i32 = 0;
-    var i: i32 = 0;
-    var v: i32 = 0;
+    var i:   i32 = 0;
+    var v:   i32 = 0;
     var any = false;
     while i < d.np {
         let b = d.params[i];
@@ -350,7 +350,7 @@ fn sgr_mouse(d: Decoder&, release: bool) -> Event, bool {
     let b = param_at(d, 0);
     let x = param_at(d, 1);
     let y = param_at(d, 2);
-    var btn: u8 = 0;
+    var btn:  u8 = 0;
     var kind: u8 = MOUSE_PRESS;
     if (b & 64) != 0 {
         if (b & 1) != 0 { kind = MOUSE_SCROLL_DOWN; } else { kind = MOUSE_SCROLL_UP; }

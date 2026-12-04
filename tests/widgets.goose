@@ -165,8 +165,8 @@ fn list_keys() {
 fn tables() {
     let t = tui::theme_dark();
     let header: const u8[:][3] = ["name", "size", "kind"];
-    let cells: const u8[:][6] = ["a.go", "120", "text", "b.png", "4k", "image"];
-    let widths: const i32[3] = [7, 5, 0];
+    let cells:  const u8[:][6] = ["a.go", "120", "text", "b.png", "4k", "image"];
+    let widths: const i32[3]   = [7, 5, 0];
     var st = tui::table_state();
     var c = canvas(18, 4);
     tui::table(c, tui::rect(0, 0, 18, 4), st, header, cells, 3, widths, t);
@@ -380,7 +380,7 @@ fn status_help() {
     check_screen("status collision", s, " averight\n");
 
     let keys_s: const u8[:][2] = ["q", "^S"];
-    let descs: const u8[:][2] = ["quit", "save"];
+    let descs:  const u8[:][2] = ["quit", "save"];
     var h = canvas(20, 1);
     tui::help(h, tui::rect(0, 0, 20, 1), keys_s, descs, t);
     check_screen("help", h, "q quit  ^S save\n");

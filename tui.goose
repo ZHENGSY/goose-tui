@@ -24,62 +24,200 @@ import theme;
 import widgets;
 import utf8;
 
-// --- the C boundary ---------------------------------------------------------
+// --- the POSIX boundary -------------------------------------------------------
 //
-// Six functions, implemented in src/term.c. A struct passed by reference
-// crosses as a pointer; a slice crosses as {data, len}.
+// Since Goose v2026.4 there is no C here at all: the six platform calls used to
+// live in src/term.c, and are now an `extern "tui_posix"` block bound to the
+// system library by name (spec §7.10), mapped in tui.build with
+//
+//   dylibs_macos = ["tui_posix=libSystem.B.dylib"];
+//   dylibs_linux = ["tui_posix=libc.so.6"];
+//
+// `goose run` needs no C toolchain; `goose build` still uses one for the
+// runtime. What the old C gave that Goose cannot express is a signal handler
+// (function values cannot be stored, so `signal()` cannot be called): the
+// terminal is restored on every normal path through close(), but a process
+// killed by a signal now leaves the terminal in raw mode, as Loon does.
 
 struct Size { rows: i32, cols: i32 }
 
-extern fn tui_open() -> i32;
-extern fn tui_close();
-extern fn tui_size(out: Size&) -> i32;
-extern fn tui_read(buf: u8[:], ms: i32) -> i32;
-extern fn tui_write(s: const u8[:]);
-extern fn tui_mouse(on: i32);
+// termios is opaque: the same buffer goes to tcgetattr and tcsetattr, and
+// 192 bytes covers the 64-bit Linux and Darwin structs without assuming
+// their fields (the trick Loon uses).
+struct Termios { words: u64[24] }
+
+// Matches C `struct pollfd`; Goose structs are packed, and these fields are
+// naturally aligned anyway.
+struct PollFd { fd: i32, events: i16, revents: i16 }
+
+extern "tui_posix" {
+    fn isatty(fd: i32) -> i32;
+    fn tcgetattr(fd: i32, t: Termios&) -> i32;
+    fn tcsetattr(fd: i32, action: i32, t: const Termios&) -> i32;
+    fn cfmakeraw(t: Termios&);
+    fn c_poll(fds: PollFd&, count: u64, timeout: i32) -> i32 = "poll";
+    fn c_read(fd: i32, buf: u8&, count: u64) -> i64 = "read";
+    fn c_write(fd: i32, buf: const u8&, count: u64) -> i64 = "write";
+    fn popen(command: const u8&, mode: const u8&) -> u64;
+    fn pclose(stream: u64) -> i32;
+    fn fgets(buffer: u8&, limit: i32, stream: u64) -> u64;
+}
+
+let POLLIN:  i16 = 1;
+let TCSANOW: i32 = 0;
+
+// How often the run loop re-reads the terminal size, in ms. There is no
+// SIGWINCH and no ioctl: `ioctl` is variadic, and a variadic function called
+// through the fixed-arity function pointer the extern machinery builds fails
+// on Darwin arm64 (verified: the direct call works, the pointer call returns
+// ENOTTY). So the size comes from `/bin/stty size` like Loon's, which reads
+// the kernel tty size and works under tmux and screen too, at a fork per
+// poll. 250 ms keeps a resize under a third of a second.
+let SIZE_POLL_MS: i64 = 250;
 
 // --- terminal ---------------------------------------------------------------
 
 struct Term {
-    on: bool,
-    w: i32,
-    h: i32,
+    on:      bool,
+    w:       i32,
+    h:       i32,
     idle_ms: i32,       // how long a frame waits for input before ticking
-    sized: bool,
+    sized:   bool,
+    saved:   Termios,   // the termios tcgetattr returned on open
+    raw:     bool,      // whether tcsetattr(raw) succeeded and is undone by close
+    errs:    i32,       // consecutive poll/read failures; Goose sees no errno,
+    // so a short burst of transient errors rides through
+    // and a sustained one ends the loop cleanly
+    checked_ms: i64,    // when the size was last polled
 }
 
 fn term() -> Term {
-    return Term { on: false, w: 80, h: 24, idle_ms: 50, sized: false };
+    return Term { on: false, w: 80, h: 24, idle_ms: 50, sized: false,
+                  saved: Termios { [0; 24] }, raw: false, errs: 0, checked_ms: 0 };
+}
+
+// write(2) until the slice is gone. False on a write error: the caller treats
+// that as "the terminal may have missed bytes" and redraws fully.
+fn detail_write_all(s: const u8[:]) -> bool {
+    var at: i64 = 0;
+    while at < s.len {
+        let n = c_write(1, s[at], (s.len - at) as u64);
+        if n <= 0 { return false; }
+        at += n;
+    }
+    return true;
+}
+
+// stty reads the kernel's current tty size on Linux and macOS, including
+// PTYs owned by tmux or screen, without an ioctl (which dynamic externs
+// cannot call: see the note on SIZE_POLL_MS).
+fn detail_winsize(out: Size&) -> bool {
+    let command = if file_exists("/bin/stty") { "/bin/stty size 2>/dev/null\0" }
+                  else { "/usr/bin/stty size 2>/dev/null\0" };
+    let mode = "r\0";
+    let stream = popen(command[0], mode[0]);
+    if stream == 0 { return false; }
+    var bytes: u8[64] = [0; 64];
+    let filled = fgets(bytes[0], 64, stream) != 0;
+    if pclose(stream) != 0 || !filled { return false; }
+    let end = find(bytes[..], "\n");
+    let gap = find(bytes[..], " ");
+    if gap < 1 || end <= gap + 1 { return false; }
+    let rows, rows_ok = parse_int(bytes[..gap]);
+    let cols, cols_ok = parse_int(bytes[gap + 1..end]);
+    if !rows_ok || !cols_ok || rows <= 0 || cols <= 0 { return false; }
+    out.rows = rows as i32;
+    out.cols = cols as i32;
+    return true;
+}
+
+// One non-blocking read. 0 = the timeout passed, >0 = bytes, <0 = end of input.
+// A transient poll or read failure (EINTR and friends, which Goose cannot
+// name) counts toward t.errs; a sustained failure ends the loop the way the
+// old EIO path did.
+fn detail_read(t: Term&, buf: u8[:], ms: i32) -> i32 {
+    if buf.len <= 0 { return 0; }
+    var p = PollFd { fd: 0, events: POLLIN, revents: 0 };
+    let r = c_poll(p, 1, if ms < 0 { 0 } else { ms });
+    if r == 0 { return 0; }
+    if r < 0 {
+        t.errs += 1;
+        if t.errs > 64 { return -1; }
+        return 0;
+    }
+    let n = c_read(0, buf[0], buf.len as u64);
+    if n > 0 { t.errs = 0; return n as i32; }
+    if n == 0 { return -1; }                    // end of input
+    t.errs += 1;
+    if t.errs > 64 { return -1; }
+    return 0;
 }
 
 // Enters raw mode and the alternate screen. False when stdin or stdout is not
 // a terminal: the caller decides whether to fall back or to draw to a file
 // with tui::screen_text instead.
 fn open(t: Term&) -> bool {
-    let rc = tui_open();
-    t.on = rc == 1;
-    if t.on { sync_size(t); }
-    return t.on;
+    if t.on { return true; }
+    if isatty(0) != 1 || isatty(1) != 1 { return false; }
+    if tcgetattr(0, t.saved) != 0 { return false; }
+    var raw = t.saved;
+    cfmakeraw(raw);               // no echo, no line discipline, no ISIG
+    if tcsetattr(0, TCSANOW, raw) != 0 { return false; }
+    t.raw = true;
+    // Everything printed through std::print reaches the terminal before the
+    // first escape sequence does.
+    flush_stdout();
+    var begin: u8[>..] = [];
+    begin.append("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[0m\x1b[2J\x1b[H");
+    //   ?1049h alternate screen; ?25l hide the cursor; ?7l no autowrap (the
+    //   last column is ours); 0m 2J [H reset, clear, home.
+    if !detail_write_all(begin[..]) {
+        detail_restore(t);
+        return false;
+    }
+    t.on = true;
+    t.errs = 0;
+    sync_size(t, clock_ms());
+    return true;
+}
+
+// Leaves the terminal exactly as open() found it.
+fn detail_restore(t: Term&) {
+    var end: u8[>..] = [];
+    end.append("\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1006l\x1b[?7h\x1b[?25h\x1b[?1049l");
+    detail_write_all(end[..]);
+    if t.raw {
+        tcsetattr(0, TCSANOW, t.saved);
+        t.raw = false;
+    }
 }
 
 fn close(t: Term&) {
     if !t.on { return; }
-    tui_close();
+    detail_restore(t);
     t.on = false;
 }
 
 // Mouse reporting is off by default so the terminal's own text selection
 // keeps working. Turn it on to receive Event.Mouse.
 fn set_mouse(t: Term&, on: bool) {
-    tui_mouse(if on { 1 } else { 0 });
+    var s: u8[>..] = [];
+    s.append(if on { "\x1b[?1000h\x1b[?1002h\x1b[?1006h" }
+             else { "\x1b[?1000l\x1b[?1002l\x1b[?1006l" });
+    detail_write_all(s[..]);
 }
 
-// Re-reads the window size. Returns true when it changed (or on the first
-// call), which is the resize signal the run loop delivers as Event.Resize.
-fn sync_size(t: Term&) -> bool {
+// Re-reads the window size (a stty fork). Returns true when it changed (or
+// on the first call), which is the resize signal the run loop delivers as
+// Event.Resize. On a stty failure the last known size stands. The run loop
+// throttles this to SIZE_POLL_MS; callers outside the loop pay a fork per
+// call and should throttle too.
+fn sync_size(t: Term&, now_ms: i64) -> bool {
+    if t.on && now_ms - t.checked_ms < SIZE_POLL_MS && t.sized { return false; }
+    t.checked_ms = now_ms;
     var s = Size { rows: 0, cols: 0 };
-    let ok = tui_size(s);
-    if ok == 0 || s.cols <= 0 || s.rows <= 0 { return false; }
+    if !detail_winsize(s) { return false; }
+    if s.cols <= 0 || s.rows <= 0 { return false; }
     let changed = !t.sized || s.cols != t.w || s.rows != t.h;
     t.w = s.cols;
     t.h = s.rows;
@@ -88,31 +226,34 @@ fn sync_size(t: Term&) -> bool {
 }
 
 // One non-blocking read. 0 = the timeout passed, >0 = bytes, <0 = end of input.
-fn poll(t: Term&, buf: u8[:]) -> i32 { return tui_read(buf, t.idle_ms); }
+fn poll(t: Term&, buf: u8[:]) -> i32 { return detail_read(t, buf, t.idle_ms); }
 
-fn write_out(t: Term&, s: const u8[:]) { tui_write(s); }
+fn write_out(t: Term&, s: const u8[:]) -> bool {
+    if !t.on { return false; }
+    return detail_write_all(s);
+}
 
 fn clock_ms() -> i64 { return clock_ns() / 1000000; }
 
 // --- application ------------------------------------------------------------
 
 struct App {
-    running: bool,
-    theme: Theme,
+    running:        bool,
+    theme:          Theme,
     quit_on_ctrl_c: bool,
-    cursor: Cursor,
-    now_ms: i64,
-    frames: i64,        // frames drawn since the loop started
+    cursor:         Cursor,
+    now_ms:         i64,
+    frames:         i64, // frames drawn since the loop started
 }
 
 fn app() -> App {
     return App {
-        running: true,
-        theme: theme_dark(),
+        running:        true,
+        theme:          theme_dark(),
         quit_on_ctrl_c: true,
-        cursor: cursor_hidden(),
-        now_ms: 0,
-        frames: 0,
+        cursor:         cursor_hidden(),
+        now_ms:         0,
+        frames:         0,
     };
 }
 
@@ -148,9 +289,9 @@ fn begin_frame(a: App&, c: Canvas&) {
 }
 
 fn run<F>(a: App&, t: Term&, c: Canvas&) {
-    var front: Cell[>..] = [];
-    var out: u8[>..] = [];
-    var buf: u8[..1024] = [0; 1024];
+    var front: Cell[>..]  = [];
+    var out:   u8[>..]    = [];
+    var buf:   u8[..1024] = [0; 1024];
     var dec = decoder();
     var shown = cursor_hidden();
 
@@ -160,7 +301,7 @@ fn run<F>(a: App&, t: Term&, c: Canvas&) {
         a.frames += 1;
 
         // 1. geometry
-        if sync_size(t) {
+        if sync_size(t, a.now_ms) {
             if t.w != c.w || t.h != c.h {
                 canvas_resize(c, t.w, t.h);
                 invalidate(front);
@@ -200,7 +341,7 @@ fn run<F>(a: App&, t: Term&, c: Canvas&) {
 
         // 4. present
         present(out, c, front, a.cursor, shown);
-        if out.len > 0 { tui_write(out); }
+        if out.len > 0 { write_out(t, out); }
     }
 }
 

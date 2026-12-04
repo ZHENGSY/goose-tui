@@ -13,7 +13,7 @@ import std;
 import tui from "..";
 import ._harness;
 
-let MAX: i32 = 64;
+let MAX:      i32 = 64;
 let TEXT_MAX: i32 = 76;
 
 struct Item { text: u8[..76], done: bool }
@@ -21,8 +21,8 @@ struct Item { text: u8[..76], done: bool }
 // `field` holds a growable, so it is the last field.
 struct State {
     items: Item[..64],
-    n: i32,
-    list: tui::ListState,
+    n:     i32,
+    list:  tui::ListState,
     field: tui::Input,
 }
 
@@ -33,8 +33,8 @@ fn main() {
 
     var st = State {
         items: [Item { text: [], done: false }; 64],
-        n: 0,
-        list: tui::list_state(),
+        n:     0,
+        list:  tui::list_state(),
         field: tui::input_new(),
     };
     seed(st);
@@ -148,7 +148,7 @@ fn draw(c: tui::Canvas&, app: tui::App&, st: State&) {
     // how much is left, counted rather than stored: a derived number has no
     // way to go stale
     var open: i32 = 0;
-    var i: i32 = 0;
+    var i:    i32 = 0;
     while i < st.n { if !st.items[i].done { open += 1; } i += 1; }
     var left: u8[>..] = [];
     format(left, st.n - open, "/", st.n, " done");

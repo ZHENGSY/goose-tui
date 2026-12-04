@@ -33,9 +33,9 @@ struct Cursor { visible: bool, x: i32, y: i32 }
 | `open(t) -> bool` | raw mode, alternate screen, hidden cursor, no autowrap. False if stdout is not a terminal |
 | `close(t)` | leave the alternate screen, restore the mode and cursor. Idempotent |
 | `set_mouse(t, on)` | enable/disable SGR mouse reporting. Off by default |
-| `sync_size(t) -> bool` | re-read the window size; true when it changed (or on the first call) |
+| `sync_size(t, now_ms) -> bool` | re-read the window size (a stty fork, throttled to 250 ms when `t.on`); true when it changed (or on the first call) |
 | `poll(t, buf) -> i32` | one read with `t.idle_ms` timeout: bytes read, 0 on timeout, <0 at end of input |
-| `write_out(t, s)` | write raw bytes (one `write(2)`); bypasses the diff |
+| `write_out(t, s) -> bool` | write raw bytes (one `write(2)` loop); bypasses the diff; false on a write error |
 | `clock_ms() -> i64` | monotonic milliseconds |
 
 ### Application and loop

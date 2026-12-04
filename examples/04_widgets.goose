@@ -41,8 +41,8 @@ let ROWS: const u8[:][24] = [
 // A struct that holds a growable keeps it in its last field; `field` holds the
 // text buffer, so it is last here.
 struct State {
-    tabs: tui::TabsState,
-    list: tui::ListState,
+    tabs:  tui::TabsState,
+    list:  tui::ListState,
     table: tui::TableState,
     focus: tui::Focus,
     field: tui::Input,
@@ -54,8 +54,8 @@ fn main() {
     var c = tui::canvas(78, 24);
 
     var st = State {
-        tabs: tui::tabs_state(),
-        list: tui::list_state(),
+        tabs:  tui::tabs_state(),
+        list:  tui::list_state(),
         table: tui::table_state(),
         focus: tui::focus(2),
         field: tui::input_new(),

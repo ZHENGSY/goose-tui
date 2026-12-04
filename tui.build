@@ -1,6 +1,11 @@
-// The one platform file. Everything above it is Goose.
-c_sources = ["src/term.c"];
+// tui.build -- the package sidecar.
+//
+// goose-tui has no C of its own: the POSIX boundary is an extern "tui_posix"
+// block in tui.goose, bound to the system library by name (Goose v2026.4
+// dynamic externs, spec §7.10). goose run needs no C toolchain; goose build
+// still uses one to compile the runtime.
 
-// Examples and tests are their own root files: they are not part of the
-// package's own Goose, and the compiler must not try to compile them into it.
 exclude = ["examples", "tests"];
+
+dylibs_macos = ["tui_posix=libSystem.B.dylib"];
+dylibs_linux = ["tui_posix=libc.so.6"];

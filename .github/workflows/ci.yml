@@ -16,12 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Goose v2026.3 is the version this tree is tested against. Bump it
+          # Goose v2026.4 is the version this tree is tested against. Bump it
           # here and in README.md together.
           - os: ubuntu-latest
-            asset: goose-v2026.3-linux-x64.tar.gz
+            asset: goose-v2026.4-linux-x64.tar.gz
           - os: macos-latest
-            asset: goose-v2026.3-macos-arm64.tar.gz
+            asset: goose-v2026.4-macos-arm64.tar.gz
 
     steps:
       - uses: actions/checkout@v4

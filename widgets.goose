@@ -117,7 +117,7 @@ fn ellipsis(c: Canvas&, r: Rect, x: i32, y: i32, s: const u8[:], st: Style) {
 // it has no spaces). Returns the number of rows used.
 fn para(c: Canvas&, r: Rect, s: const u8[:], st: Style) -> i32 {
     if r.w <= 0 || r.h <= 0 { return 0; }
-    var i: i64 = 0;
+    var i:   i64 = 0;
     var row: i32 = 0;
     while i < s.len && row < r.h {
         let y = r.y + row;
@@ -136,7 +136,7 @@ fn para(c: Canvas&, r: Rect, s: const u8[:], st: Style) -> i32 {
 // preferring to break just before the last space.
 fn next_break(s: const u8[:], start: i64, maxw: i32) -> i64 {
     var i = start;
-    var x: i32 = 0;
+    var x:          i32 = 0;
     var last_space: i64 = -1;
     while i < s.len {
         let cp, next = utf8_decode(s, i);
@@ -222,8 +222,8 @@ fn table_cols(r: Rect, widths: const i32[:], cols: i32) -> Rect[..16] {
     var out: Rect[..16] = [rect(0, 0, 0, 0); 16];
     if cols <= 0 || cols > 16 { return out; }
     var fixed: i32 = 0;
-    var flex: i32 = 0;
-    var i: i32 = 0;
+    var flex:  i32 = 0;
+    var i:     i32 = 0;
     while i < cols {
         let w = if i < widths.len as i32 { widths[i] } else { 0 };
         if w > 0 { fixed += w; } else { flex += 1; }
@@ -550,7 +550,7 @@ fn scrollbar(c: Canvas&, r: Rect, top: i64, visible: i64, total: i64, t: Theme) 
 fn log_view(c: Canvas&, r: Rect, s: const u8[:], st: Style) {
     if r.h <= 0 || r.w <= 0 || s.len == 0 { return; }
     var starts: i64[..128] = [0; 128];
-    var n: i32 = 0;
+    var n:      i32        = 0;
     // Walk backwards from the end, collecting the start of each line in front.
     var i = s.len;
     if s[i - 1] == '\n' { i -= 1; }

@@ -21,10 +21,12 @@ A terminal UI has six jobs:
 
 Jobs 1 and 2's syscalls, 3–5, and 6 are different kinds of work, and the
 language should be chosen per job rather than for the whole program. Goose
-covers 2–6 (the parsing, the arithmetic, the state) better than C does, and
-covers 1 not at all. So the boundary sits exactly there: **155 lines of C
-behind six `extern fn`s — `open`, `close`, `size`, `read`, `write`, `mouse` —
-and everything above it written in Goose.**
+covers 2–6 (the parsing, the arithmetic, the state) better than C does. Job 1
+used to be the exception — and since Goose v2026.4 it is not: **the platform
+layer is an `extern "tui_posix" { … }` block in `tui.goose`, bound to the
+system library by name (`dylibs_macos = ["tui_posix=libSystem.B.dylib"]`,
+`dylibs_linux = ["tui_posix=libc.so.6"]` in `tui.build`), and the package
+contains no C at all.**
 
 ```
         your app  (Goose: state, keys, layout, widgets)
@@ -35,10 +37,15 @@ and everything above it written in Goose.**
             |
    diff + presenter    compare with the front buffer, emit escapes
             |
-   term (Goose)  --->  tui_* extern fns  --->  term.c (POSIX)
-                                                 termios · poll · ioctl
-                                                 write · signals
+   term (Goose)  --->  extern "tui_posix" block  --->  libSystem / libc
+            (termios · poll · read · write · popen, bound by name)
 ```
+
+One thing the old C file did is gone for good: a signal handler. Goose
+function values cannot be stored, so `signal()` cannot be given a Goose
+callback. The terminal is restored on every normal path through `close()`, but
+a process killed by a signal leaves the terminal in raw mode — the same
+trade-off Loon makes.
 
 ## 2. Why immediate mode and not a widget tree
 
@@ -219,17 +226,33 @@ This is why the framework has **no lifetime annotations anywhere**: nothing
 owns a reference to anything else. The compiler's root analysis has nothing to
 prove beyond the frame.
 
-## 6. C: exactly six functions, and why each one must be C
+## 6. No C: the POSIX boundary as an `extern` block
 
-| `extern fn` | why it cannot be Goose |
-|---|---|
-| `tui_open` / `tui_close` | `termios` — Goose has no `ioctl` and no way to make a syscall |
-| `tui_size` | `TIOCGWINSZ` — same |
-| `tui_read` | `poll` + non-blocking `read` on fd 0 |
-| `tui_write` | one `write(2)` per frame; bypasses stdio so escape frames never interleave with `print` |
-| `tui_mouse` | mouse-mode escapes are plain bytes — but this is where `open`/`close` symmetry is kept |
+Since v2026.4, the whole platform layer is ten declarations in one extern
+block — `isatty`, `tcgetattr`, `tcsetattr`, `cfmakeraw`, `poll`, `read`,
+`write`, `popen`, `pclose`, `fgets` — each a real (non-variadic) libc
+function, bound by name at startup. What used to be `src/term.c` is now ~120
+lines of Goose: the raw-mode dance, the escape sequences, the read loop.
 
-Display width is *not* on this list, and that is deliberate. `wcwidth` from
+Two findings shaped it, both worth recording:
+
+- **`ioctl` cannot cross.** `ioctl` is variadic, and calling a variadic
+  function through the fixed-arity function pointer the extern machinery
+  builds fails on Darwin arm64 (direct call: works; pointer call: ENOTTY —
+  verified against libSystem). Window size therefore comes from
+  `/bin/stty size` via `popen`, which reads the kernel tty size and works
+  under tmux and screen; the run loop polls it every 250 ms. That is why
+  resize latency is bounded by a poll interval, not a frame.
+- **`termios` stays opaque.** `tcgetattr`/`cfmakeraw`/`tcsetattr` get a
+  `u64[24]` buffer and the same system libc answers for both ends — no C
+  struct layout is assumed (the trick Loon uses).
+
+What cannot be expressed from Goose, period: C callbacks (function values are
+compile-time only and cannot be stored), so no `atexit`, no signal handlers,
+no `SIGWINCH`. Restore happens wherever the program still runs: `close()`, the
+end of `run`, and the pty test's exit paths.
+
+Display width is *not* delegated, and that is deliberate. `wcwidth` from
 libc answers in the process locale, which a program may never have set (and
 which may be `C`, where every CJK glyph measures -1). A width that disagrees
 with the terminal's misplaces every glyph after it and desynchronises the
@@ -239,18 +262,11 @@ search. It is ~90 lines of data, it is the same answer on every machine, and
 it is a pure function over a constant — exactly the kind of thing Goose should
 hold rather than delegate.
 
-Alignment is checked at the boundary: a Goose slice crosses as
-`{ data, len }`, so the shim declares
-
-```c
-typedef struct { uint8_t *data; int64_t len; } sl_u8;   // same layout
-```
-
-and a struct out-parameter crosses as a pointer. Both are verified in
-`src/term.c`'s comments.
-
-Nothing else crosses. No callbacks, no handles, no allocator, no state that
-Goose does not own.
+The boundary rules survive unchanged: a Goose slice crosses as
+`{ data, len }`, a struct reference crosses as a pointer, and nothing else —
+no callbacks, no handles, no allocator, no state that Goose does not own.
+`goose run` needs no C toolchain; `goose build` still uses one, for the
+runtime.
 
 ## 7. What was rejected, and what it would have cost
 
@@ -261,7 +277,7 @@ Goose does not own.
 | **Full redraw each frame, no diff** | correct but 100-1000× the bytes; idle frames cost the same as busy ones. |
 | **Full flexbox / constraint solver** (FTXUI, opentui) | a two-pass solver over a tree of nodes. Without a tree, proportional `Rect` splitting covers the same UIs with `split_h`/`split_v`/`split_w`. |
 | **Terminfo database** | a capability table is a portability layer for terminals that no longer exist. We emit the ANSI/xterm subset that every modern terminal speaks, and degrade cleanly (colors as 256 or 16 when truecolor is absent). |
-| **Signals for resize** | `poll` with a frame timeout already bounds resize latency by one frame; a self-pipe + handler adds async state for no user-visible gain. |
+| **Signals for resize** | no C callbacks → no handlers at all; the size is polled (stty fork, 250 ms) inside the loop a `SIGWINCH`-style latency bound, and a self-pipe + handler adds async state for no user-visible gain. |
 | **A separate global terminal object** | globals in Goose are copied per thread and hidden from the reader. One `Term` value on the stack, passed by reference, keeps it visible. |
 
 ## 8. Consequences the user will feel
@@ -276,9 +292,11 @@ Goose does not own.
   feeds keystrokes to the real draw block, so examples are testable; and
   `tests/pty_test.py` drives a built binary under a real pty to check the
   terminal lifecycle itself.
-- **Portability is one file.** `src/term.c` is the only OS-specific code;
-  macOS and Linux share it. A Windows port is a second implementation of the
-  same six functions; `docs/platforms.md` maps each call to its Win32
+- **Portability is one extern block.** The only OS-specific code is the
+  `extern "tui_posix"` table in `tui.goose` plus the two dylib mappings in
+  `tui.build`; macOS and Linux share all of it. A Windows port is a second
+  extern block against `kernel32` (or an `INPUT_RECORD`-to-ANSI translation,
+  as Loon does); `docs/platforms.md` maps each call to its Win32
   replacement and prices the work.
 - **The limits are honest.** Text inside a frame is `const u8[:]` views; a
   widget that must keep text (an input field, a log) owns it as a `u8[>..]`
@@ -290,7 +308,7 @@ Goose does not own.
 Delivered:
 
 - terminal lifecycle: raw mode, alternate screen, cursor, mouse (opt-in),
-  bracketed paste, panic/signal restore;
+  bracketed paste, restore on every normal exit path;
 - truecolor / 256 / 16 / default colours, bold, dim, italic, underline,
   reverse, strikethrough; wide-character and combining-mark cells;
 - damage-diff presenter with cursor and style elision;

@@ -36,14 +36,14 @@ let HIST: i32 = 72;
 struct Metric { value: f64, hist: f64[..72], n: i32 }
 
 struct State {
-    tabs: tui::TabsState,
-    table: tui::TableState,
-    seed: u32,
-    last_ms: i64,
+    tabs:     tui::TabsState,
+    table:    tui::TableState,
+    seed:     u32,
+    last_ms:  i64,
     mouse_on: bool,
-    cpu: Metric,
-    mem: Metric,
-    net: Metric,
+    cpu:      Metric,
+    mem:      Metric,
+    net:      Metric,
 }
 
 fn metric(v: f64) -> Metric {
@@ -55,14 +55,14 @@ fn main() {
     var app = tui::app();
     var c = tui::canvas(80, 24);
     var st = State {
-        tabs: tui::tabs_state(),
-        table: tui::table_state(),
-        seed: 0x5EED,
-        last_ms: 0,
+        tabs:     tui::tabs_state(),
+        table:    tui::table_state(),
+        seed:     0x5EED,
+        last_ms:  0,
         mouse_on: false,
-        cpu: metric(0.31),
-        mem: metric(0.54),
-        net: metric(0.12),
+        cpu:      metric(0.31),
+        mem:      metric(0.54),
+        net:      metric(0.12),
     };
 
     harness::play(app, t, c) { cv, ev =>
@@ -178,7 +178,7 @@ fn history(m: Metric&, width: i32) -> const f64[:] {
 fn draw_activity(c: tui::Canvas&, r: tui::Rect, st: State&, th: tui::Theme) {
     let inner = tui::panel(c, r, " recent samples ", th);
     var log: u8[>..] = [];
-    var i: i32 = 0;
+    var i:   i32     = 0;
     let n = if st.cpu.n < 20 { st.cpu.n } else { 20 };
     while i < n {
         let k = HIST - 1 - i;

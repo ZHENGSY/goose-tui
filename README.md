@@ -26,12 +26,11 @@ tar -xzf goose-tui-demo-*-macos-arm64.tar.gz && ./todo
 
 ## Requirements
 
-- [Goose](https://github.com/aardappel/goose/releases) v2026.3 or later on
+- [Goose](https://github.com/aardappel/goose/releases) v2026.4 or later on
   `PATH`. Unpack a release anywhere; it finds its standard library and
   packages beside itself.
-- A C compiler for `goose build` (`cc`, `gcc` or `clang`; `goose toolchain`
-  reports which). `goose run` also needs the platform's C headers: the Xcode
-  command line tools on macOS, `libc6-dev` / `glibc-devel` on Linux.
+- `goose run` needs no C toolchain. `goose build` (for a real binary) needs
+  a C compiler (`cc`, `gcc` or `clang`; `goose toolchain` reports which).
 - macOS 13.3+ or Linux with glibc 2.35+ (Ubuntu 22.04, Debian 12). POSIX
   only; Windows is not supported — [`docs/platforms.md`](docs/platforms.md)
   says why, and what a port would cost.
@@ -57,9 +56,11 @@ fn main() {
 
 ## What it does
 
-- **Six C functions** (`open`, `close`, `size`, `read`, `write`, `mouse`) in
-  `src/term.c`; everything else — ~2 300 lines of layout, widgets, UTF-8, key
-  decoding and diffing — is Goose.
+- **No C.** The platform layer is one `extern "tui_posix"` block — nine libc
+  functions (`open`, `close`, `size`, `read`, `write`, `mouse` and friends)
+  bound to the system library by name (Goose v2026.4 dynamic externs);
+  everything else — ~2 400 lines of layout, widgets, UTF-8, key
+  decoding and diffing — is Goose. `goose run` needs no C compiler.
 - **Cell-level diffing.** An idle frame writes **0 bytes**. A keystroke writes
   tens, not thousands (measured in `tests/diff.goose`).
 - **Wide glyphs and combining marks** handled in the buffer: `中` claims two
@@ -78,19 +79,19 @@ fn main() {
 ## Layout
 
 ```
-tui.goose        terminal, App, run loop, headless driver
+tui.goose        terminal, App, run loop, headless driver, the extern block
 cell.goose       Cell, Style, Canvas, drawing, the diffing presenter
 rect.goose       Rect arithmetic: splits, rows, columns, centring
 utf8.goose       decoding, code-point walking, display width
 keys.goose       Key/Event, the byte-stream decoder, event helpers
 theme.goose      Theme struct, four themes, Style accessors
 widgets.goose    every widget, and the key handler that goes with it
-src/term.c       the only platform code
+tui.build        dylib mappings for the extern block; the only platform config
 examples/        7 runnable programs, each with `--dump`
 tests/           4 Goose suites + a pty test + run.sh
 docs/            DESIGN.md (why), guide.md (how), reference.md (what),
                  platforms.md (where), demo.gif
-.github/         CI: Goose v2026.3 on macOS and Linux, `sh tests/run.sh`
+.github/         CI: Goose v2026.4 on macOS and Linux, `sh tests/run.sh`
 LICENSE          Apache-2.0 (see also NOTICE, CHANGELOG.md, CONTRIBUTING.md)
 ```
 
@@ -132,11 +133,12 @@ import tui from "../goose-tui";           // a checkout, used in place
 ```
 
 `goose build` writes the binary beside the source. CI runs `sh tests/run.sh`
-on macOS and Linux with Goose v2026.3 (see `.github/workflows/ci.yml`).
+on macOS and Linux with Goose v2026.4 (see `.github/workflows/ci.yml`).
 
 ## Portability
 
-POSIX only — macOS and Linux share the same `src/term.c`. Windows is out of
+POSIX only — macOS and Linux share the same extern block and the same
+`tui.build`. Windows is out of
 scope: it needs a different console API, and pretending otherwise would mean a
 second platform layer pretending to be one.
 

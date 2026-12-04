@@ -6,9 +6,10 @@ bends one of them, it needs an argument in the pull request, not just code.
 
 ## Getting set up
 
-1. Install [Goose](https://github.com/aardappel/goose/releases) (v2026.3 or
+1. Install [Goose](https://github.com/aardappel/goose/releases) (v2026.4 or
    later) and put its directory on `PATH`.
-2. Make sure a C compiler is available (`goose toolchain` reports which).
+2. `goose run` needs no C toolchain. `goose build` (used by the pty test and
+   the release binaries) needs one (`goose toolchain` reports which).
 3. Run the suite once before changing anything:
 
    ```sh
@@ -29,14 +30,14 @@ bends one of them, it needs an argument in the pull request, not just code.
 
 | file | what belongs there |
 |---|---|
-| `tui.goose` | terminal, `App`, the run loop, the headless driver |
+| `tui.goose` | terminal, `App`, the run loop, the headless driver, the extern block |
 | `cell.goose` | `Cell`, `Style`, `Canvas`, drawing, the diffing presenter |
 | `rect.goose` | rectangle arithmetic only |
 | `utf8.goose` | decoding, code-point walking, display width |
 | `keys.goose` | `Key`/`Event` and the byte-stream decoder |
 | `theme.goose` | the `Theme` struct and the shipped themes |
 | `widgets.goose` | every widget and its key handler |
-| `src/term.c` | the only platform code |
+| `tui.build` | the dylib mappings that bind the extern block |
 | `docs/DESIGN.md` | why the choices are what they are |
 | `docs/guide.md` | how to use it, in order |
 | `docs/reference.md` | the public names, exhaustively |
@@ -50,10 +51,12 @@ These are the framework's contract, not style preferences. Each is tested.
    that makes the presenter emit a cursor move or a style reset per frame is a
    regression, even if the screen looks right.
 2. **One write per frame.** Escapes must never interleave with `print`, so
-   everything goes through `tui_write`.
-3. **The C boundary stays six functions.** No allocator, handle, callback or
-   pointer may cross it. If a feature seems to need a seventh `extern fn`,
-   write the reason in the issue first.
+   everything goes through `write_out`.
+3. **The platform boundary stays one extern block of real libc functions.**
+   No allocator, handle, callback or pointer may cross it. If a feature seems
+   to need another extern fn, write the reason in the issue first — and
+   remember the variadic trap: a variadic libc function (`ioctl`) cannot be
+   called through a fixed-arity extern pointer (DESIGN §6).
 4. **Display width stays in `utf8.goose`.** Do not call `wcwidth`: it answers
    in the process locale, which may be `C`.
 5. **No third-party dependencies.** The package is Goose plus libc. A

@@ -8,6 +8,28 @@ Before 1.0 the minor version may break the API; a patch release does not.
 
 ## [Unreleased]
 
+### Changed
+
+- **No C in the package.** The platform layer moved from `src/term.c` (155
+  lines) to an `extern "tui_posix" { … }` block in `tui.goose`, bound to the
+  system library by name through `tui.build` (Goose v2026.4 dynamic externs).
+  `goose run` now needs no C toolchain; `goose build` still uses one, for the
+  runtime. The code is formatted with the new `goose format`.
+- **Window size is polled via `/bin/stty size`** (a fork, throttled to
+  250 ms), not `ioctl(TIOCGWINSZ)`: `ioctl` is variadic, and a variadic libc
+  function called through the fixed-arity pointer the extern machinery builds
+  fails on Darwin arm64. Resize latency is now bounded by the poll interval
+  rather than one frame. Also works under tmux/screen.
+- `sync_size(t, now_ms)` takes the current time; `write_out` returns whether
+  all bytes were written.
+
+### Removed
+
+- **Signal- and panic-time restore.** Goose function values cannot be stored,
+  so `signal()`/`atexit()` cannot be given a Goose callback. The terminal is
+  restored on every normal path through `close()`; a process killed by a
+  signal leaves the terminal in raw mode (the same trade-off Loon makes).
+
 ### Added
 
 - A release workflow: a `v*` tag builds the demo programs with
