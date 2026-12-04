@@ -10,6 +10,7 @@
 namespace tui;
 
 import std;
+import color;
 
 // --- attributes -------------------------------------------------------------
 
@@ -266,8 +267,12 @@ fn fill_rect(c: Canvas&, r: Rect, ch: u32, s: Style) {
 }
 
 // --- escape sequences -------------------------------------------------------
+//
+// Colours degrade at emit time, by the profile (color.goose): the canvas and
+// the front buffer keep the exact colours the app asked for, and what the
+// terminal receives is what it can show.
 
-fn emit_sgr(out: u8[>..]&, s: Style) {
+fn emit_sgr(out: u8[>..]&, s: Style, profile: u8) {
     var p: u8[>..] = [];
     p.push('0');
     if (s.attr & ATTR_BOLD) != 0 { p.append(";1"); }
@@ -277,8 +282,8 @@ fn emit_sgr(out: u8[>..]&, s: Style) {
     if (s.attr & ATTR_BLINK) != 0 { p.append(";5"); }
     if (s.attr & ATTR_REVERSE) != 0 { p.append(";7"); }
     if (s.attr & ATTR_STRIKE) != 0 { p.append(";9"); }
-    append_color(p, s.fg, 38, 39);
-    append_color(p, s.bg, 48, 49);
+    append_color(p, s.fg, 38, 39, profile);
+    append_color(p, s.bg, 48, 49, profile);
     out.push('\x1b');
     out.push('[');
     out.append(p[..]);
@@ -288,16 +293,17 @@ fn emit_sgr(out: u8[>..]&, s: Style) {
 // One colour as SGR parameters: `;39` for the default, `;38;5;n` for an ANSI
 // index, `;38;2;r;g;b` for 24-bit. All of them go into the caller's parameter
 // buffer so a style change is a single escape sequence.
-fn append_color(p: u8[>..]&, col: u32, base: i32, fallback: i32) {
-    if col == COLOR_DEFAULT {
+fn append_color(p: u8[>..]&, col: u32, base: i32, fallback: i32, profile: u8) {
+    let c = degrade(col, profile);
+    if c == COLOR_DEFAULT {
         format(p, ";", fallback);
         return;
     }
-    if is_truecolor(col) {
-        format(p, ";", base, ";2;", (col >> 16) & 0xFF, ";", (col >> 8) & 0xFF, ";", col & 0xFF);
+    if is_truecolor(c) {
+        format(p, ";", base, ";2;", (c >> 16) & 0xFF, ";", (c >> 8) & 0xFF, ";", c & 0xFF);
         return;
     }
-    format(p, ";", base, ";5;", col);
+    format(p, ";", base, ";5;", c);
 }
 
 fn emit_cup(out: u8[>..]&, x: i32, y: i32) {
@@ -316,12 +322,39 @@ fn invalidate(front: Cell[>..]&) {
     for &cell in front { cell = bad; }
 }
 
+// Grows or shrinks `front` from the old canvas size to the new one, copying
+// the overlap row by row (Loon blits the same way). Cells that have no old
+// counterpart start invalid, so the frame after a resize repaints only the
+// new ground: nothing on screen flickers, and the diff stays a diff.
+fn front_resize(front: Cell[>..]&, old_w: i32, old_h: i32, new_w: i32, new_h: i32) {
+    if old_w == new_w && old_h == new_h { return; }
+    if old_w <= 0 || old_h <= 0 {
+        invalidate(front);
+        front.resize((new_w * new_h) as i64, cell_invalid());
+        return;
+    }
+    var fresh: Cell[>..] = [];
+    fresh.resize((new_w * new_h) as i64, cell_invalid());
+    let rows = if old_h < new_h { old_h } else { new_h };
+    let cols = if old_w < new_w { old_w } else { new_w };
+    var y: i32 = 0;
+    while y < rows {
+        var x: i32 = 0;
+        while x < cols {
+            fresh[(y * new_w + x) as i64] = front[(y * old_w + x) as i64];
+            x += 1;
+        }
+        y += 1;
+    }
+    front = copy(fresh);
+}
+
 // Appends this frame's escape sequences to `out` and updates `front` to match
 // what the terminal now shows. `shown` is the cursor the terminal is believed
 // to be showing: the caret is moved even on a frame that changes no cell,
-// which is what makes a caret slide over unchanged text. Returns the number of
-// cells written.
-fn present(out: u8[>..]&, c: Canvas&, front: Cell[>..]&, want: Cursor, shown: Cursor&) -> i32 {
+// which is what makes a caret slide over unchanged text. `profile` degrades
+// colours on the way out (color.goose). Returns the number of cells written.
+fn present(out: u8[>..]&, c: Canvas&, front: Cell[>..]&, want: Cursor, shown: Cursor&, profile: u8) -> i32 {
     out.clear();
     let w = c.w;
     let h = c.h;
@@ -354,7 +387,7 @@ fn present(out: u8[>..]&, c: Canvas&, front: Cell[>..]&, want: Cursor, shown: Cu
             }
             if !have_style || bc.fg != last_fg || bc.bg != last_bg || bc.attr != last_attr {
                 let st = Style { fg: bc.fg, bg: bc.bg, attr: bc.attr };
-                emit_sgr(out, st);
+                emit_sgr(out, st, profile);
                 last_fg = bc.fg;
                 last_bg = bc.bg;
                 last_attr = bc.attr;

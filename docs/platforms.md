@@ -83,10 +83,12 @@ Assumptions worth stating, because a "mostly ANSI" terminal can break them:
   last column of the last row without scrolling the screen. A terminal that
   ignores `?7l` will scroll one line per frame and desynchronise the front
   buffer.
-- **No capability probing at all.** The framework never reads `TERM`,
-  `COLORTERM` or `NO_COLOR`, and sends 24-bit SGR unconditionally. A
-  256-colour emulator must approximate `38;2` itself (most do); a palette that
-  must be exact can be built with `ansi(n)` and `theme_mono()`.
+- **Colour is probed, nothing else is.** `NO_COLOR`, `COLORTERM` and `TERM`
+  are read once by `tui::detect_profile()` (the app opts in by assigning
+  `a.profile`), and colours degrade at emit time: truecolour to the 256
+  palette, to the 16, or to nothing (`color.goose`). No other capability is
+  probed — no `DSR`/`CPR`, no `DECRQSS`, no terminfo — because a framework
+  that redraws every frame does not need them.
 - **Width is computed in Goose, not by libc.** `utf8.goose` owns the table
   (DESIGN §6), so the answer does not depend on the process locale — but the
   terminal's font may still disagree about emoji and variation selectors.
@@ -142,8 +144,9 @@ design is buying.
 
 - **WSL2** is Linux; nothing changes.
 - **SSH** works as long as the remote `TERM` is xterm-ish in practice. The
-  framework never reads `TERM`, so it will also emit escapes into a terminal
-  that cannot parse them — see §8.
+  framework reads `TERM` only for the colour profile; every other escape is
+  sent regardless, so a terminal that cannot parse them still receives them —
+  see §8.
 - **tmux / screen** present a pty, so `isatty`, raw mode and the stty size
   read all work, and the alternate screen is supported. 24-bit SGR may
   be flattened unless tmux is configured to pass it through
@@ -297,9 +300,10 @@ Any backend, present or future, is only correct if these hold:
   terminals that only emit those markers when asked will deliver a paste as
   keystrokes. Enabling it is one sequence in `open` and its counterpart in
   `restore`.
-- **No capability probing of any kind.** `TERM`, `COLORTERM` and `NO_COLOR`
-  are never read; 24-bit SGR is always emitted; degradation is the emulator's
-  job or the application's choice of theme.
+- **Colour probing is the only capability read.** `detect_profile()` looks at
+  `NO_COLOR`, `COLORTERM` and `TERM` (once, three forks through the same
+  popen channel as the size read); everything about the rest of the terminal
+  is assumed, not probed.
 - **A killed process leaves the terminal raw.** No signal handlers can be
   registered from Goose; restore happens only on normal paths (§4, §7).
 - **Resize is polled, not pushed.** The stty fork runs at most every 250 ms;

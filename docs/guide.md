@@ -87,8 +87,17 @@ let soft   = tui::without_attr(bolded, tui::ATTR_BOLD);
 ```
 
 `tui::COLOR_DEFAULT` means "the terminal's own colour", and is what a theme's
-background usually is. The encoder degrades: a terminal that ignores
-`38;2;r;g;b` still draws the glyph.
+background usually is. Since v2026.4 the framework also knows what the
+terminal *can* show: set the profile once and every frame degrades on the way
+out — the canvas keeps your exact colours, the terminal gets what it can draw.
+
+```goose
+app.profile = tui::detect_profile();   // NO_COLOR / COLORTERM / TERM, once
+```
+
+Without it the default is `PROFILE_TRUECOLOR`: exactly what you asked for,
+sent as-is. `examples/08_colors.goose` draws one ramp per profile side by
+side.
 
 Measure before you place:
 

@@ -8,6 +8,30 @@ Before 1.0 the minor version may break the API; a patch release does not.
 
 ## [Unreleased]
 
+### Added
+
+- **Colour profiles** (`color.goose`, new module). `tui::detect_profile()`
+  reads `NO_COLOR`, `COLORTERM` and `TERM` once (through the same popen
+  channel as the size read — Goose externs cannot return a pointer, so
+  `getenv` is out) and `App.profile` degrades every frame at emit time:
+  truecolor → 256 → 16 → mono, deterministic nearest-colour mapping
+  (`degrade`), so `TERM=dumb` and `NO_COLOR` get text and attributes instead
+  of `38;2` noise. The canvas still holds exact colours; the diff is
+  unaffected. Tests: `tests/units.goose` (`colours_profile`). Demo:
+  `examples/08_colors.goose`.
+- **Kitty keyboard sub-parameters.** The decoder now parses
+  `codepoint:shifted:layout` and the `;event:mods` form of `CSI u` and every
+  arrow/tilde key: event type 3 (release) produces no event, press/repeat are
+  keys, and modifiers ride in sub-parameter 1. The plain forms are unchanged.
+  Tests: `tests/decoder.goose` (`kitty_subparams`, 13 cases).
+- **Resize keeps the screen.** The run loop blits the front buffer across a
+  resize (`front_resize`, Loon's trick): the overlap stays matched and only
+  the new ground repaints, so a resize no longer repaints the whole screen.
+  Tests: `tests/diff.goose` (`resize_blit`).
+- **Write-failure self-heal.** A failed frame write invalidates the front
+  buffer (Loon's stage/commit rule), so the next frame is a full redraw and
+  memory and screen reconverge instead of drifting apart.
+
 ### Changed
 
 - **No C in the package.** The platform layer moved from `src/term.c` (155
@@ -21,7 +45,8 @@ Before 1.0 the minor version may break the API; a patch release does not.
   fails on Darwin arm64. Resize latency is now bounded by the poll interval
   rather than one frame. Also works under tmux/screen.
 - `sync_size(t, now_ms)` takes the current time; `write_out` returns whether
-  all bytes were written.
+  all bytes were written; `present` takes the colour profile as its last
+  argument; `App` gains `profile` (default `PROFILE_TRUECOLOR`).
 
 ### Removed
 

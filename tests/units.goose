@@ -25,6 +25,7 @@ fn main() {
     utf8();
     widths();
     colours();
+    colours_profile();
     print(passed, " passed, ", failed, " failed");
     if failed > 0 { exit(1); }
 }
@@ -175,4 +176,48 @@ fn colours() {
     let s = tui::bold(tui::style(tui::rgb(1, 2, 3)));
     check("bold sets a bit", (s.attr & tui::ATTR_BOLD) != 0);
     check("without clears it", (tui::without_attr(s, tui::ATTR_BOLD).attr & tui::ATTR_BOLD) == 0);
+}
+
+fn colours_profile() {
+    // what each profile does with one truecolour and one index colour
+    let red = tui::rgb(255, 0, 0);
+    let green = tui::rgb(0, 255, 0);
+    let blue = tui::rgb(0, 0, 255);
+    let idx = tui::ansi(200);
+
+    check("truecolor keeps truecolor", tui::degrade(red, tui::PROFILE_TRUECOLOR) == red);
+    check("256 snaps exact red", tui::degrade(red, tui::PROFILE_256) == 196);
+    check("256 snaps exact green", tui::degrade(green, tui::PROFILE_256) == 46);
+    check("256 snaps exact blue", tui::degrade(blue, tui::PROFILE_256) == 21);
+    check("256 grey goes cube", tui::degrade(tui::rgb(127, 127, 127), tui::PROFILE_256) == 102);
+    check("256 keeps indices", tui::degrade(idx, tui::PROFILE_256) == idx);
+    check("16 snaps to bright red", tui::degrade(red, tui::PROFILE_16) == 9);
+    check("16 snaps to bright green", tui::degrade(green, tui::PROFILE_16) == 10);
+    check("16 snaps to bright blue", tui::degrade(blue, tui::PROFILE_16) == 4);
+    check("16 maps cube 200 to magenta", tui::degrade(idx, tui::PROFILE_16) == 13);
+    check("16 maps cube 52 to black", tui::degrade(tui::ansi(52), tui::PROFILE_16) == 0);
+    check("16 maps grey 243 to bright black", tui::degrade(tui::ansi(243), tui::PROFILE_16) == 8);
+    check("16 keeps its own indices", tui::degrade(tui::ansi(7), tui::PROFILE_16) == 7);
+    check("mono drops colour", tui::degrade(red, tui::PROFILE_MONO) == tui::COLOR_DEFAULT);
+    check("mono drops indices", tui::degrade(idx, tui::PROFILE_MONO) == tui::COLOR_DEFAULT);
+
+    // the emitted escapes match the profile: mono emits no colour parameters
+    var p: u8[>..] = [];
+    tui::append_color(p, red, 38, 39, tui::PROFILE_MONO);
+    check("mono emits the default", str(p) == ";39");
+    p.clear();
+    tui::append_color(p, red, 38, 39, tui::PROFILE_256);
+    check("256 emits an index", str(p) == ";38;5;196");
+    p.clear();
+    tui::append_color(p, red, 38, 39, tui::PROFILE_TRUECOLOR);
+    check("truecolor emits rgb", str(p) == ";38;2;255;0;0");
+
+    // detection is a pure function of three environment values
+    check("no_color wins", tui::profile_from_env("1", "truecolor", "xterm-256color") == tui::PROFILE_MONO);
+    check("colorterm truecolor", tui::profile_from_env("", "truecolor", "xterm") == tui::PROFILE_TRUECOLOR);
+    check("colorterm 24bit", tui::profile_from_env("", "24bit", "") == tui::PROFILE_TRUECOLOR);
+    check("term 256color", tui::profile_from_env("", "", "xterm-256color") == tui::PROFILE_256);
+    check("term dumb is mono", tui::profile_from_env("", "", "dumb") == tui::PROFILE_MONO);
+    check("plain term is 16", tui::profile_from_env("", "", "xterm") == tui::PROFILE_16);
+    check("unset term is 16", tui::profile_from_env("", "", "") == tui::PROFILE_16);
 }

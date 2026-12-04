@@ -21,7 +21,7 @@ hosts are supported, and what a Windows backend would need — is in
 struct Size  { rows: i32, cols: i32 }
 struct Term  { on: bool, w: i32, h: i32, idle_ms: i32, sized: bool }
 struct App   { running: bool, theme: Theme, quit_on_ctrl_c: bool,
-               cursor: Cursor, now_ms: i64, frames: i64 }
+               cursor: Cursor, now_ms: i64, frames: i64, profile: u8 }
 struct Cursor { visible: bool, x: i32, y: i32 }
 ```
 
@@ -132,7 +132,8 @@ struct Canvas { w: i32, h: i32, cells: Cell[>..] }     // cells.len == w * h
 ### Presenter
 
 ```goose
-present(out, c, front, want, shown) -> i32
+present(out, c, front, want, shown, profile) -> i32
+front_resize(front, old_w, old_h, new_w, new_h)
 invalidate(front)
 cursor(x, y) -> Cursor
 cursor_hidden() -> Cursor
@@ -140,14 +141,48 @@ cursor_hidden() -> Cursor
 
 `present` appends this frame's escape sequences to `out`, updates `front` to
 what the terminal now shows, moves the hardware cursor to `want` (tracking the
-last position in `shown`), and returns how many cells it wrote.
+last position in `shown`), and returns how many cells it wrote. `profile` (see
+*colour profiles* below) degrades colours on the way out; `tui::PROFILE_TRUECOLOR`
+emits exactly what the canvas holds.
 
 - unchanged cells cost nothing: an idle frame with a still caret appends 0 bytes;
 - `CUP` is emitted only when the next changed cell is not where the cursor
   already is; `SGR` only when the style changes;
 - a wide glyph writes its head and remembers both cells; overwriting either
   half repairs the pair;
-- `invalidate(front)` forces a full repaint (after a resize, or on startup).
+- `front_resize` blits the front buffer across a resize (the run loop calls
+  it): the overlap stays matched, so only the new ground repaints and the
+  screen does not flash;
+- `invalidate(front)` forces a full repaint (on startup, or after a write
+  failure — the run loop does both).
+
+---
+
+## color — colour profiles
+
+What the terminal can show, read once and applied at emit time. The canvas
+always holds the exact colours the app asked for; only the escapes degrade.
+
+```goose
+PROFILE_MONO      // no colour; attributes still work
+PROFILE_16        // the 8/16 ANSI indices
+PROFILE_256       // xterm's 256-colour palette
+PROFILE_TRUECOLOR // 24-bit SGR, nothing to degrade
+
+detect_profile() -> u8
+profile_from_env(no_color, colorterm, term) -> u8
+degrade(col, profile) -> u32
+```
+
+| function | meaning |
+|---|---|
+| `detect_profile()` | reads `NO_COLOR`, `COLORTERM`, `TERM` (three forks, one call — never per frame); `NO_COLOR` wins, then COLORTERM's truecolor claim, then TERM's, else 16 |
+| `profile_from_env(...)` | the same answer as a pure function of the three values, so a test can pin it |
+| `degrade(col, profile)` | the colour the profile can show: nearest xterm 256 entry for 24-bit values, nearest of the 16 for anything finer, `COLOR_DEFAULT` for mono; deterministic, so the diff is unaffected |
+
+Assign the profile once: `a.profile = tui::detect_profile();` (the default is
+`PROFILE_TRUECOLOR`). `examples/08_colors.goose` draws one ramp per profile
+side by side, and switches live with the number keys.
 
 ---
 
@@ -198,8 +233,10 @@ Mouse kinds: `MOUSE_PRESS`, `MOUSE_RELEASE`, `MOUSE_DRAG`, `MOUSE_MOVE`,
 | `flush(d, now_ms) { ev => … }` | resolve a lone `ESC` (after 25 ms) or a truncated UTF-8 sequence |
 
 The decoder is resumable: a sequence split across two reads decodes correctly.
-It handles CSI and SS3 arrows, `ESC [ 1 ; 5 A` modifiers, `CSI u`, `~`-style
-keys (home/end/insert/delete/pgup/pgdn/F1–F12), SGR mouse, bracketed paste
+It handles CSI and SS3 arrows, `ESC [ 1 ; 5 A` modifiers, `CSI u` (including
+kitty's sub-parameter form — `codepoint:shifted`, and `;event:mods` where a
+release is dropped and press/repeat are keys), `~`-style keys
+(home/end/insert/delete/pgup/pgdn/F1–F12), SGR mouse, bracketed paste
 (chunked at 256 bytes) and UTF-8 input including Alt+char.
 
 ### Reading events

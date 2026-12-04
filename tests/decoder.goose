@@ -24,6 +24,7 @@ fn main() {
     named_keys();
     arrows();
     modifiers();
+    kitty_subparams();
     function_keys();
     mouse();
     paste();
@@ -223,6 +224,32 @@ fn modifiers() {
     check1("csi-u letter", "\x1b[97u", "char:a");
     check1("csi-u ctrl", "\x1b[97;5u", "char:a+ctrl");
     check1("csi-u shift-enter", "\x1b[13;2u", "char:\r+shift");
+}
+
+// Kitty's keyboard protocol with sub-parameters: `codepoint:shifted:layout`
+// and `event:mods` on the second parameter (1 press, 2 repeat, 3 release).
+// Every one of these byte strings is what kitty sends with keyboard-event
+// types enabled.
+fn kitty_subparams() {
+    // a release reports, but is not a key press: no event
+    check1("kitty release is dropped", "\x1b[97;3:1u", "none");
+    // press and repeat are keys (the event type is the first sub-parameter)
+    check1("kitty press", "\x1b[97;1:1u", "char:a");
+    check1("kitty repeat", "\x1b[97;2:1u", "char:a");
+    // mods ride in the second sub-parameter (3 = alt, 5 = ctrl)
+    check1("kitty press with ctrl", "\x1b[97;1:5u", "char:a+ctrl");
+    check1("kitty press with alt", "\x1b[97;1:3u", "char:a+alt");
+    // a shifted key reports its shifted codepoint in param 0's sub-params
+    check1("kitty shifted codepoint", "\x1b[97:65;1:2u", "char:a+shift");
+    // arrows and tilde keys take the same treatment
+    check1("kitty arrow release dropped", "\x1b[1;3:1A", "none");
+    check1("kitty arrow press", "\x1b[1;1:1A", "up");
+    check1("kitty ctrl-arrow press", "\x1b[1;1:5A", "up+ctrl");
+    check1("kitty delete release dropped", "\x1b[3;3:1~", "none");
+    check1("kitty ctrl-delete press", "\x1b[3;1:5~", "delete+ctrl");
+    // and the plain forms still work alongside
+    check1("xterm ctrl-arrow still works", "\x1b[1;5A", "up+ctrl");
+    check1("plain csi-u still works", "\x1b[97;5u", "char:a+ctrl");
 }
 
 fn function_keys() {

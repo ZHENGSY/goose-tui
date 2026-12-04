@@ -311,21 +311,29 @@ Delivered:
   bracketed paste, restore on every normal exit path;
 - truecolor / 256 / 16 / default colours, bold, dim, italic, underline,
   reverse, strikethrough; wide-character and combining-mark cells;
-- damage-diff presenter with cursor and style elision;
+- colour profiles (`color.goose`): `NO_COLOR`/`COLORTERM`/`TERM` read once
+  into `App.profile`, and every frame degrades at emit time — truecolor to
+  the nearest xterm 256 entry, that to the nearest of the 16, mono to the
+  default colour — deterministically, so the diff never sees a cell oscillate;
+- damage-diff presenter with cursor and style elision, a front-buffer blit
+  across a resize (the overlap stays matched; only the new ground repaints),
+  and full-redraw self-heal after a failed frame write;
 - layout: rect arithmetic, rows/columns, weighted splits, insets, centring;
 - widgets: `text`, `para`, `ellipsis`, `panel`, `panel_focus`, `list`,
   `table`, `tabs`, `input`, `gauge`, `spark`, `scrollbar`, `log_view`,
   `status`, `help`, `hr`, `vr`, `focus`; key handling for list, table, tabs,
   input and focus;
 - event decoder: keys with modifiers, arrows/home/end/pgup/pgdn/ins/del/F1-12,
-  UTF-8, SGR mouse, bracketed paste, resize, lone-ESC timeout;
+  kitty's `CSI u` sub-parameters (event types; releases dropped), UTF-8, SGR
+  mouse, bracketed paste, resize, lone-ESC timeout;
 - themes (`dark`, `light`, `mono`, `nord`) as flat structs, and the `th_*`
   accessors that turn one into a `Style`;
 - docs: guide, API reference, this design note, and the platform report
-  (`docs/platforms.md`); 7 runnable examples (`01_hello` … `07_theme`);
-- tests: 4 Goose suites (260 assertions: geometry, cells, widths, decoder,
-  widget goldens, diff bytes) and `tests/pty_test.py` (17 checks on a real
-  pty), all driven by `tests/run.sh`.
+  (`docs/platforms.md`); 8 runnable examples (`01_hello` … `08_colors`);
+- tests: 4 Goose suites (317 assertions: geometry, cells, widths, colour
+  profiles, decoder incl. kitty sub-parameters, widget goldens, diff bytes
+  and resize blit) and `tests/pty_test.py` (17 checks on a real pty), all
+  driven by `tests/run.sh`.
 
 Not delivered, deliberately: flexbox, text measurement before drawing, word
 wrap inside narrow tables, images, sixel/kitty graphics, Windows

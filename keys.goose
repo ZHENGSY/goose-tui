@@ -259,7 +259,8 @@ fn params_str(d: Decoder&) -> u8[..24] {
     return s;
 }
 
-// Parameter k (0-based) of a CSI, or -1.
+// Parameter k (0-based) of a CSI, or -1. A parameter with sub-parameters
+// (`1:3`) reads as its first sub-parameter; the full form is param_sub.
 fn param_at(d: Decoder&, k: i32) -> i32 {
     var idx: i32 = 0;
     var i:   i32 = 0;
@@ -272,6 +273,11 @@ fn param_at(d: Decoder&, k: i32) -> i32 {
             idx += 1;
             v = 0;
             any = false;
+        } else if b == ':' {
+            // a sub-parameter boundary: the value asked for ends here
+            if idx == k { if any { return v; } return -1; }
+            v = 0;
+            any = false;
         } else if b >= '0' && b <= '9' {
             v = v * 10 + (b as i32 - 48);
             any = true;
@@ -282,9 +288,40 @@ fn param_at(d: Decoder&, k: i32) -> i32 {
     return -1;
 }
 
-// The xterm modifier parameter (the second one) as our MOD_* bits.
-fn param_mods(d: Decoder&) -> u8 {
-    let m = param_at(d, 1);
+// Sub-parameter s (0-based) of parameter k, or -1. Kitty's keyboard protocol
+// hangs these off the modifier parameter: `1:3` is event type 3, and the
+// plain form `97;5u` has no sub-parameters at all.
+fn param_sub(d: Decoder&, k: i32, s: i32) -> i32 {
+    var idx:  i32 = 0;
+    var sidx: i32 = 0;
+    var i:    i32 = 0;
+    var v:    i32 = 0;
+    var any = false;
+    while i < d.np {
+        let b = d.params[i];
+        if b == ';' {
+            if idx == k && sidx == s { if any { return v; } return -1; }
+            idx += 1;
+            sidx = 0;
+            v = 0;
+            any = false;
+        } else if b == ':' {
+            if idx == k && sidx == s { if any { return v; } return -1; }
+            sidx += 1;
+            v = 0;
+            any = false;
+        } else if b >= '0' && b <= '9' {
+            v = v * 10 + (b as i32 - 48);
+            any = true;
+        }
+        i += 1;
+    }
+    if idx == k && sidx == s { if any { return v; } return -1; }
+    return -1;
+}
+
+// The xterm modifier parameter (1 + bit field) as our MOD_* bits.
+fn mods_of_value(m: i32) -> u8 {
     if m <= 1 { return 0; }
     let n = m - 1;
     var out: u8 = 0;
@@ -294,8 +331,28 @@ fn param_mods(d: Decoder&) -> u8 {
     return out;
 }
 
+// The xterm modifier parameter (the second one) as our MOD_* bits.
+fn param_mods(d: Decoder&) -> u8 {
+    return mods_of_value(param_at(d, 1));
+}
+
+// The modifier bits this CSI carries: the plain xterm form `;5`, or kitty's
+// `;event:mods` sub-parameter form, where the modifiers ride in sub 1.
+fn csi_mods(d: Decoder&) -> u8 {
+    let m2 = param_sub(d, 1, 1);
+    if m2 >= 0 { return mods_of_value(m2); }
+    return param_mods(d);
+}
+
+// True when this sequence is a key release in kitty's event-type form
+// (`;3:1u` and friends): a release is not a key press.
+fn csi_is_release(d: Decoder&) -> bool {
+    return param_sub(d, 1, 1) >= 0 && param_sub(d, 1, 0) == 3;
+}
+
 fn dispatch_csi(d: Decoder&, final: u8) -> Event, bool {
-    let mods = param_mods(d);
+    if final != 'm' && csi_is_release(d) { return no_event(); }   // 'm' IS a release
+    let mods = csi_mods(d);
     if final == 'A' { return key_event(Key.Up, mods); }
     if final == 'B' { return key_event(Key.Down, mods); }
     if final == 'C' { return key_event(Key.Right, mods); }
@@ -337,11 +394,13 @@ fn tilde_key(d: Decoder&, mods: u8) -> Event, bool {
     return no_event();
 }
 
-// kitty's CSI u: ESC [ <codepoint> [; <mods>] u
+// kitty's CSI u: ESC [ <codepoint>[:shifted[:layout]] [; <mods>] u, and with
+// event types enabled ESC [ <cp> [; <event>:<mods>] u. Releases are filtered
+// out by dispatch_csi before this runs.
 fn csi_u(d: Decoder&) -> Event, bool {
     let cp = param_at(d, 0);
     if cp <= 0 { return no_event(); }
-    return Event.Key { key: Key.Char { cp: cp as u32 }, mods: param_mods(d) }, true;
+    return Event.Key { key: Key.Char { cp: cp as u32 }, mods: csi_mods(d) }, true;
 }
 
 // SGR mouse: ESC [ < b ; x ; y M   (press, drag, wheel)  and  ... m (release)

@@ -65,8 +65,13 @@ fn main() {
   tens, not thousands (measured in `tests/diff.goose`).
 - **Wide glyphs and combining marks** handled in the buffer: `中` claims two
   cells, its tail is a marker, and overwriting either half repairs both.
-- **A real decoder**: CSI/SS3 arrows, modifiers, `CSI u`, SGR mouse, bracketed
-  paste (chunked), resize, and a lone `ESC` resolved by a 25 ms timeout.
+- **A real decoder**: CSI/SS3 arrows, modifiers, `CSI u` with kitty's
+  sub-parameters (event types, releases dropped), SGR mouse, bracketed paste
+  (chunked), resize, and a lone `ESC` resolved by a 25 ms timeout.
+- **Colour profiles** (new): `detect_profile()` reads `NO_COLOR`/`COLORTERM`/
+  `TERM` once and every frame degrades at emit time — truecolor → 256 → 16 →
+  mono, deterministic nearest-colour mapping, so `TERM=dumb` gets text and
+  attributes, not noise.
 - **Immediate-mode widgets**: `panel`, `para`, `ellipsis`, `list`, `table`,
   `tabs`, `input` (with a caret), `gauge`, `spark`, `scrollbar`, `log_view`,
   `status`, `help`, `focus`, plus the drawing primitives they are built from.
@@ -81,13 +86,15 @@ fn main() {
 ```
 tui.goose        terminal, App, run loop, headless driver, the extern block
 cell.goose       Cell, Style, Canvas, drawing, the diffing presenter
+color.goose      colour profiles: detection (NO_COLOR/COLORTERM/TERM) and
+                 deterministic degradation, truecolor → 256 → 16 → mono
 rect.goose       Rect arithmetic: splits, rows, columns, centring
 utf8.goose       decoding, code-point walking, display width
 keys.goose       Key/Event, the byte-stream decoder, event helpers
 theme.goose      Theme struct, four themes, Style accessors
 widgets.goose    every widget, and the key handler that goes with it
 tui.build        dylib mappings for the extern block; the only platform config
-examples/        7 runnable programs, each with `--dump`
+examples/        8 runnable programs, each with `--dump`
 tests/           4 Goose suites + a pty test + run.sh
 docs/            DESIGN.md (why), guide.md (how), reference.md (what),
                  platforms.md (where), demo.gif

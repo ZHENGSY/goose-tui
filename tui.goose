@@ -18,6 +18,7 @@ namespace tui;
 import std;
 import os;      // clock_ns(); the only thing taken from it
 import cell;
+import color;
 import rect;
 import keys;
 import theme;
@@ -244,6 +245,9 @@ struct App {
     cursor:         Cursor,
     now_ms:         i64,
     frames:         i64, // frames drawn since the loop started
+    profile:        u8,  // what the terminal can show (color.goose); colours
+    // degrade at emit time. Defaults to truecolor; set
+    // it with `a.profile = tui::detect_profile();`
 }
 
 fn app() -> App {
@@ -254,6 +258,7 @@ fn app() -> App {
         cursor:         cursor_hidden(),
         now_ms:         0,
         frames:         0,
+        profile:        PROFILE_TRUECOLOR,
     };
 }
 
@@ -303,8 +308,14 @@ fn run<F>(a: App&, t: Term&, c: Canvas&) {
         // 1. geometry
         if sync_size(t, a.now_ms) {
             if t.w != c.w || t.h != c.h {
+                let old_w = c.w;
+                let old_h = c.h;
                 canvas_resize(c, t.w, t.h);
-                invalidate(front);
+                // Keep what the terminal shows over the overlap instead of
+                // repainting the whole screen: front_resize copies the old
+                // front buffer into the new shape (Loon's blit), so a resize
+                // emits only the new ground and the screen does not flash.
+                front_resize(front, old_w, old_h, t.w, t.h);
             }
             begin_frame(a, c);
             F(c, Event.Resize { w: t.w, h: t.h });
@@ -340,8 +351,16 @@ fn run<F>(a: App&, t: Term&, c: Canvas&) {
         }
 
         // 4. present
-        present(out, c, front, a.cursor, shown);
-        if out.len > 0 { write_out(t, out); }
+        present(out, c, front, a.cursor, shown, a.profile);
+        if out.len > 0 {
+            if !write_out(t, out) {
+                // A write failed mid-frame: the terminal may have missed
+                // bytes, so memory and screen can no longer agree (Loon's
+                // stage/commit rule). Invalidate the front buffer and let
+                // the next frame redraw everything.
+                invalidate(front);
+            }
+        }
     }
 }
 

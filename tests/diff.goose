@@ -26,6 +26,7 @@ fn main() {
     style_runs();
     wide_glyphs();
     full_repaint();
+    resize_blit();
     measured();
     print(passed, " passed, ", failed, " failed");
     if failed > 0 { exit(1); }
@@ -56,7 +57,7 @@ struct Frame { cells: i32, bytes: u8[>..] }
 fn present(c: tui::Canvas&, front: tui::Cell[>..]&, want: tui::Cursor,
            shown: tui::Cursor&) -> Frame {
     var out: u8[>..] = [];
-    let n = tui::present(out, c, front, want, shown);
+    let n = tui::present(out, c, front, want, shown, tui::PROFILE_TRUECOLOR);
     return Frame { cells: n, bytes: out };
 }
 
@@ -220,6 +221,46 @@ fn full_repaint() {
     short_front.push(tui::cell_invalid());
     let f2 = present(c2, short_front, tui::cursor_hidden(), shown);
     check("front buffer resized", short_front.len == 8 && f2.cells == 8);
+}
+
+// A resize keeps what the terminal shows over the overlap (the blit Loon
+// does): only the new ground is emitted, so the screen does not flash.
+fn resize_blit() {
+    var c = blank(6, 3);
+    tui::put(c, 0, 0, 'a', tui::th_text(tui::theme_dark()));
+    tui::put(c, 5, 2, 'z', tui::th_text(tui::theme_dark()));
+    var front: tui::Cell[>..] = [];
+    var shown = tui::cursor_hidden();
+    let _ = present(c, front, tui::cursor_hidden(), shown);
+
+    // the terminal grows to 8x4: the old 6x3 content survives in place
+    tui::front_resize(front, 6, 3, 8, 4);
+    check("blit keeps the size", front.len == 32);
+    check("blit keeps the top-left", front[0].ch == 'a');
+    check("blit keeps the bottom-right", front[(2 * 8 + 5) as i64].ch == 'z');
+    let fresh0 = front[(0 * 8 + 6) as i64];
+    let fresh_row = front[(3 * 8 + 0) as i64];
+    check("blit marks new columns fresh", fresh0.ch == tui::cell_invalid().ch);
+    check("blit marks new rows fresh", fresh_row.ch == tui::cell_invalid().ch);
+
+    // the frame after the resize repaints only the new ground: 6 old cells
+    // per row over 3 rows stay matched, the rest is drawn
+    var c2 = blank(8, 4);
+    tui::put(c2, 0, 0, 'a', tui::th_text(tui::theme_dark()));
+    tui::put(c2, 5, 2, 'z', tui::th_text(tui::theme_dark()));
+    let f = present(c2, front, tui::cursor_hidden(), shown);
+    // 8*4 = 32 cells minus the 18 matched ones = 14
+    check("resize frame draws only new ground", f.cells == 14);
+
+    // shrinking is symmetric: the overlap survives, the cut columns vanish
+    tui::front_resize(front, 8, 4, 4, 2);
+    check("shrink keeps the size", front.len == 8);
+    check("shrink keeps the top-left", front[0].ch == 'a');
+
+    // a first-time blit from an empty front is simply a full repaint
+    var empty: tui::Cell[>..] = [];
+    tui::front_resize(empty, 0, 0, 8, 4);
+    check("empty blit starts invalid", empty.len == 32 && empty[0].ch == tui::cell_invalid().ch);
 }
 
 // The numbers DESIGN.md quotes, measured rather than guessed. Printed so the
