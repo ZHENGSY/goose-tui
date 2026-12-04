@@ -7,7 +7,7 @@ inputs:
   version:
     description: Release tag of the Goose language to install.
     required: false
-    default: v2026.3
+    default: v2026.4
   asset:
     description: The release asset to download for this runner.
     required: true

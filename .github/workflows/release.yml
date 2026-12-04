@@ -35,10 +35,10 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            asset: goose-v2026.3-linux-x64.tar.gz
+            asset: goose-v2026.4-linux-x64.tar.gz
             slug: linux-x64
           - os: macos-latest
-            asset: goose-v2026.3-macos-arm64.tar.gz
+            asset: goose-v2026.4-macos-arm64.tar.gz
             slug: macos-arm64
 
     steps:
