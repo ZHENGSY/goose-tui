@@ -6,7 +6,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Before 1.0 the minor version may break the API; a patch release does not.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-04
 
 ### Added
 
